@@ -24,6 +24,7 @@
  * Run `npm run build` first, then: node test/panel-render.test.mjs
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -188,6 +189,17 @@ await check('panel-idle-sandbox-unavailable', () => {
 	assert.ok(text.includes('滑动开启无沙箱模式（危险）'), 'slide-to-confirm enable present')
 	assert.equal(store.tabId, 'tab-9', 'tab id captured for closePanel')
 	assert.ok(inputByPlaceholder(handle, '交给 Muse Code 的任务，回车发送（Shift+回车换行）'), 'composer placeholder')
+})
+
+await check('composer-send-label-box-model', () => {
+	seed()
+	const handle = mount(Panel, { sessionId: 'session-1' })
+	const button = buttonByText(handle, '发送')
+	assert.ok(button?.props.className.split(' ').includes('mc-send'), 'send button opts into the label fix')
+	assert.ok(findAll(button, (el) => el.type === 'span' && el.props.className?.split(' ').includes('box-content')).length > 0,
+		'the vendored button still uses the measured label wrapper')
+	assert.match(readFileSync(CLIENT_PATH, 'utf8'), /\.mc-send > \.box-content \{ box-sizing: content-box; \}/,
+		'the bundle restores content-box outside the Tailwind layer')
 })
 
 // ── 2. unsandboxed mode: red strip and the only way back ────────────────────
@@ -415,7 +427,7 @@ await check('settings-strip-model-picker', async () => {
 	})
 	const handle = mount(Panel, { sessionId: 'session-1' })
 	const text = textOf(handle.tree)
-	assert.ok(text.includes('K:\\\\Redshift') || text.includes('Redshift'), 'workspace shown in settings strip')
+	assert.ok(text.includes('跟随 DSH'), 'workspace mode is visible while folded')
 	assert.ok(text.includes('最坏单次预留'), 'current model reserve hint shown')
 	await press(handle, foldButton(handle, '模型'))
 	const live = buttonByText(handle, 'muse-wonder-1.0')
@@ -426,6 +438,31 @@ await check('settings-strip-model-picker', async () => {
 	const call = calls[calls.length - 1]
 	assert.equal(call.url, '/plugins/dsh-muse-code/model')
 	assert.deepEqual(call.body, { modelId: 'muse-spark-1.3-contributor' })
+})
+
+await check('workspace-settings', async () => {
+	seed()
+	const handle = mount(Panel, { sessionId: 'session-1' })
+	await press(handle, foldButton(handle, '工作区'))
+	const field = inputByLabel(handle, '工作区路径')
+	assert.equal(field.props.value, 'K:\\Redshift', 'the active path is populated when opened')
+	type(handle, field, 'K:\\Second Project')
+	const [form] = findAll(handle.tree, (el) => el.type === 'form')
+	form.props.onSubmit(fakeEvent())
+	await flush()
+	assert.equal(calls.at(-1).url, '/plugins/dsh-muse-code/workspace')
+	assert.deepEqual(calls.at(-1).body, { path: 'K:\\Second Project', sessionId: 'session-1' })
+
+	seed({ workspacePinned: 'K:\\Second Project' })
+	const pinned = mount(Panel, { sessionId: 'session-1' })
+	await press(pinned, foldButton(pinned, '工作区'))
+	await press(pinned, buttonByText(pinned, '恢复跟随 DSH'))
+	assert.deepEqual(calls.at(-1).body, { path: null, sessionId: 'session-1' })
+
+	seed({ status: 'running' })
+	const running = mount(Panel, { sessionId: 'session-1' })
+	await press(running, foldButton(running, '工作区'))
+	assert.equal(inputByLabel(running, '工作区路径').props.disabled, true)
 })
 
 // ── 9c. custom model entry (models the catalog does not know yet) ────────────
@@ -481,6 +518,11 @@ await check('panels-collapsible', async () => {
 	// reveals the detail and the adjust entry; re-folding hides them again.
 	const unlocked = { ...lockedBudget, locked: false, status: 'ok', spentUsd: 1.5, remainingUsd: 8.5 }
 	const budgetHandle = mount(BudgetBar, { budget: unlocked })
+	const [surface] = findAll(budgetHandle.tree, (el) => el.type === 'section' && el.props['aria-label'] === '花费护栏')
+	assert.ok(surface, 'one budget section owns the surface and its tone')
+	assert.equal(surface.props['data-tone'], 'ok')
+	assert.equal(findAll(surface, (el) => el.type === 'div' && Object.hasOwn(el.props, 'data-glass-host')).length, 0,
+		'collapsed summary has no second glass surface')
 	let text = textOf(budgetHandle.tree)
 	assert.ok(text.includes('花费 $1.50 / $10.00'), 'budget head stays visible while folded')
 	assert.ok(!text.includes('安全预留'), 'budget detail hidden while folded')

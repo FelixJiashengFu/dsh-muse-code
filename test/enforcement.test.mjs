@@ -689,6 +689,31 @@ test('restart()：运行中或有待办时拒绝，且不影响活着的会话',
 	controller.approvals.clear()
 })
 
+test('目录切换也会等待 turn/start 的应答', { timeout: 5_000 }, async (t) => {
+	const env = fixture(t)
+	const { controller, hosts, specs } = wireRestartable(env)
+	t.after(() => controller.stop())
+	await controller.start()
+
+	const host = hosts[0]
+	const answer = host.handle.bind(host)
+	let turnRequest
+	host.handle = (frame) => {
+		if (frame.method === 'turn/start') turnRequest = frame
+		else answer(frame)
+	}
+	const sending = controller.prompt('测试发送期间切换工作区')
+	try {
+		await waitFor(() => turnRequest !== undefined, 1_000, '收到未确认的 turn/start')
+		await assert.rejects(() => controller.restart({ workspace: env.root + '-other' }), /正在运行回合/)
+		assert.equal(specs.length, 1)
+	} finally {
+		if (turnRequest !== undefined) host.reply(turnRequest, { turnId: 'turn_1', disposition: 'newTurn' })
+		else host.terminate()
+	}
+	await sending
+})
+
 test('restart({workspace})：在新工作区另起会话，spawn cwd 随之改变', { timeout: 30_000 }, async (t) => {
 	const env = fixture(t)
 	const { controller, hosts, specs } = wireRestartable(env)
