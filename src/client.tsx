@@ -102,6 +102,27 @@ const CSS = `
 }
 .mc-input:focus { outline: 2px solid color-mix(in srgb, var(--dsw-alias-brand-primary, #4f7cff) 45%, transparent); outline-offset: 0; }
 .mc-opt-label { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-secondary, #888); }
+.mc-fold { display: flex; flex-direction: column; gap: 6px; }
+.mc-fold-head {
+	display: flex; align-items: center; gap: 6px; width: 100%; padding: 0;
+	border: 0; background: transparent; color: inherit; cursor: pointer; text-align: left;
+}
+.mc-fold-head:focus-visible { outline: 2px solid color-mix(in srgb, var(--dsw-alias-brand-primary, #4f7cff) 45%, transparent); outline-offset: 2px; border-radius: 4px; }
+.mc-fold-chevron { display: inline-block; flex: none; color: var(--dsw-alias-label-tertiary, #999); transition: transform 160ms ease; }
+.mc-fold[data-open="false"] .mc-fold-chevron { transform: rotate(-90deg); }
+.mc-fold-title { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-secondary, #888); flex: none; }
+.mc-fold-summary { color: var(--dsw-alias-label-tertiary, #999); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.mc-fold-action { margin-left: auto; flex: none; color: var(--dsw-alias-label-tertiary, #999); font-size: 11px; }
+.mc-fold-body { display: flex; flex-direction: column; gap: 8px; }
+.mc-budget-fold {
+	display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 0;
+	border: 0; background: transparent; color: var(--dsw-alias-label-tertiary, #999);
+	font-size: 11px; cursor: pointer;
+}
+.mc-budget-fold:focus-visible { outline: 2px solid color-mix(in srgb, var(--dsw-alias-brand-primary, #4f7cff) 45%, transparent); outline-offset: 2px; border-radius: 4px; }
+.mc-budget-fold .mc-fold-chevron { transition: transform 160ms ease; }
+.mc-budget[data-open="false"] .mc-budget-fold .mc-fold-chevron { transform: rotate(-90deg); }
+@media (prefers-reduced-motion: reduce) { .mc-fold-chevron, .mc-budget-fold .mc-fold-chevron { transition: none; } }
 .mc-opt-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .mc-custom-row { display: flex; gap: 8px; align-items: center; }
 .mc-custom-row .mc-input { flex: 1 1 auto; width: auto; }
@@ -851,6 +872,7 @@ function QuestionCard({ question }: any) {
  */
 function BudgetBar({ budget }: any) {
 	const [expanded, setExpanded] = useState(false)
+	const [cardOpen, setCardOpen] = useState(false)
 	const [draft, setDraft] = useState('')
 	const [busy, setBusy] = useState('')
 	const [error, setError] = useState('')
@@ -872,6 +894,10 @@ function BudgetBar({ budget }: any) {
 	const tone = locked ? 'danger' : budget.status === 'near' ? 'warn' : 'ok'
 	// The adjust area opens by default once locked: raising the cap is the way out.
 	const open = expanded || locked
+	// The whole card folds to its head + progress track. Locked stays forced
+	// open (the unlock controls must stay reachable); the toggle is hidden
+	// in that state so it never looks dead.
+	const cardExpanded = cardOpen || locked
 
 	/**
 	 * Send one guard mutation and fold its reply into the shared store.
@@ -915,19 +941,35 @@ function BudgetBar({ budget }: any) {
 	const sliderValue = Math.max(1, Math.min(sliderMax, Math.round(Number(draft) || cap || 10)))
 
 	return (
-		<div className="mc-budget" data-tone={tone}>
+		<div className="mc-budget" data-tone={tone} data-open={cardExpanded}>
 			<div className="mc-budget-backdrop" data-tone={tone} aria-hidden={true} />
 			<GlassCard className="mc-budget-card">
 				<div className="mc-budget-head">
 					<span className="mc-budget-title">{`花费 ${usd(spent)} / ${usd(cap)}`}</span>
 					<span className="mc-budget-remain">{`剩余 ${usd(remaining)}`}</span>
+					{locked ? null : (
+						<button
+							type="button"
+							className="mc-budget-fold"
+							data-fold="花费"
+							aria-expanded={cardExpanded}
+							aria-controls="mc-fold-budget"
+							aria-label={cardExpanded ? '收起花费面板' : '展开花费面板'}
+							onClick={() => setCardOpen(!cardOpen)}
+						>
+							<span className="mc-fold-chevron" aria-hidden={true}>▾</span>
+							{cardExpanded ? '收起' : '展开'}
+						</button>
+					)}
 				</div>
 				<div className="mc-budget-track">
 					<div className="mc-budget-fill" style={{ width: `${Math.round(ratio * 10000) / 100}%` }} />
 				</div>
-				<div className="mc-budget-sub">
-					{`安全预留 ${usd(reserved)}（下一次调用最坏成本）· 共 ${budget.calls ?? 0} 次调用 · 上限来源：${capSourceLabel(budget.capSource)}`}
-				</div>
+				{cardExpanded ? (
+					<div id="mc-fold-budget" className="mc-fold-body">
+						<div className="mc-budget-sub">
+							{`安全预留 ${usd(reserved)}（下一次调用最坏成本）· 共 ${budget.calls ?? 0} 次调用 · 上限来源：${capSourceLabel(budget.capSource)}`}
+						</div>
 				{locked ? (
 					<div className="mc-warn-body">
 						{`${String(budget.lockedReason ?? '已达到花费上限').replace(/。+$/, '')}。达到上限后 Muse Code 已强制停止，绝不再发起模型调用。把上限提高到「已花费 + 安全预留」以上即可解锁，或滑动重置花费记录。`}
@@ -1004,7 +1046,9 @@ function BudgetBar({ budget }: any) {
 						</GlassButton>
 					</div>
 				)}
-				<div className="mc-hint">这是硬性上限：达到后自动强制停止 Muse Code，不会再有新的模型调用。它管不到你手动在终端里运行的 muse。</div>
+						<div className="mc-hint">这是硬性上限：达到后自动强制停止 Muse Code，不会再有新的模型调用。它管不到你手动在终端里运行的 muse。</div>
+					</div>
+				) : null}
 				{error === '' ? null : <div className="mc-error">{error}</div>}
 			</GlassCard>
 		</div>
@@ -1149,7 +1193,39 @@ function SandboxNotice() {
 }
 
 /**
- * The session settings strip, over a gradient the glass can bend:
+ * One collapsible settings section: a native button head (chevron, title,
+ * current-value summary, 展开/收起) over its body. Native on purpose — the
+ * kit's geometry-measuring controls misrender in this host (see the module
+ * note). A folded section renders no body at all, so its controls leave the
+ * tab order instead of hiding invisibly.
+ * @param {object} props - `{ id, title, summary, open, onToggle, children }`.
+ * @returns {object} React element.
+ */
+function FoldSection({ id, title, summary, open, onToggle, children }: any) {
+	return (
+		<div className="mc-fold" data-open={open}>
+			<button
+				type="button"
+				className="mc-fold-head"
+				data-fold={title}
+				aria-expanded={open}
+				aria-controls={id}
+				onClick={onToggle}
+			>
+				<span className="mc-fold-chevron" aria-hidden={true}>▾</span>
+				<span className="mc-fold-title">{title}</span>
+				{summary === '' || summary === null || summary === undefined ? null : <span className="mc-fold-summary">{summary}</span>}
+				<span className="mc-fold-action">{open ? '收起' : '展开'}</span>
+			</button>
+			{open ? <div className="mc-fold-body" id={id}>{children}</div> : null}
+		</div>
+	)
+}
+
+/**
+ * The session settings strip, over a gradient the glass can bend. Every
+ * section is a FoldSection and starts folded; the head summary carries the
+ * current value, so the folded strip still reads at a glance:
  *  - 模型： priced catalog rows from the spend guard (`budget.models`);
  *    switching restarts the Muse session (idle only), so the strip warns
  *    that the in-panel history clears while the spend ledger survives.
@@ -1166,6 +1242,12 @@ function SettingsStrip() {
 	const [auth, setAuth] = useState<any>(null)
 	const [keyDraft, setKeyDraft] = useState('')
 	const [authBusy, setAuthBusy] = useState(false)
+	// Sections start folded (in-memory only): the strip stays one compact
+	// block until a setting actually needs changing.
+	const [modelOpen, setModelOpen] = useState(false)
+	const [modeOpen, setModeOpen] = useState(false)
+	const [effortOpen, setEffortOpen] = useState(false)
+	const [keyOpen, setKeyOpen] = useState(false)
 
 	// Credential presence is host-local state (Muse owns the secret), fetched
 	// once per mount; save/clear refresh it from their own replies.
@@ -1269,13 +1351,24 @@ function SettingsStrip() {
 			.finally(() => setAuthBusy(false))
 	}
 
+	// Folded heads carry the current value, so a fully folded strip still
+	// answers "which model / mode / tier / key state" at a glance.
+	const modeSummary = APPROVAL_MODES.find((option) => option.value === mode)?.short ?? ''
+	const effortSummary = EFFORT_OPTIONS.find((option) => option.value === currentEffort)?.short ?? currentEffort
+	const keySummary = auth === null
+		? '状态未知…'
+		: auth.envKeyPresent
+			? '环境变量已设置'
+			: auth.stored
+				? '已保存'
+				: '未保存'
+
 	return (
 		<div className="mc-mode">
 			<div className="mc-mode-backdrop" aria-hidden={true} />
 			<div className="mc-mode-inner">
 				{models.length === 0 ? null : (
-					<>
-						<div className="mc-opt-label">模型</div>
+					<FoldSection id="mc-fold-model" title="模型" summary={currentModel} open={modelOpen} onToggle={() => setModelOpen(!modelOpen)}>
 						<div className="mc-opt-row">
 							{modelOptions.map((option: any) => {
 								const row = models.find((model: any) => model.modelId === option.value)
@@ -1313,11 +1406,11 @@ function SettingsStrip() {
 								使用自定义
 							</GlassButton>
 						</div>
-					</>
+						<div className="mc-mode-hint">切换模型会重启 Muse 会话（面板历史清空，花费账本保留）；目录里没有的模型按最贵价格预留额度。</div>
+					</FoldSection>
 				)}
 				{hasMode ? (
-					<>
-						<div className="mc-opt-label">审批模式</div>
+					<FoldSection id="mc-fold-mode" title="审批模式" summary={modeSummary} open={modeOpen} onToggle={() => setModeOpen(!modeOpen)}>
 						<div className="mc-opt-row">
 							{APPROVAL_MODES.map((option) => {
 								const active = option.value === mode
@@ -1335,66 +1428,67 @@ function SettingsStrip() {
 								)
 							})}
 						</div>
-					</>
+					</FoldSection>
 				) : null}
-				<div className="mc-opt-label">推理档位</div>
-				<div className="mc-opt-row">
-					{EFFORT_OPTIONS.map((option) => {
-						const active = option.value === currentEffort
-						return (
-							<GlassButton
-								key={option.value}
-								size="sm"
-								aria-pressed={active}
-								title={option.value}
-								{...(active ? { material: 'tinted', className: 'bg-blue-600 text-white' } : {})}
-								onClick={() => changeEffort(option.value)}
-							>
-								{option.short}
-							</GlassButton>
-						)
-					})}
-				</div>
-				<div className="mc-opt-label">Meta API 密钥</div>
-				<div className="mc-mode-hint">
-					{auth === null
-						? '密钥状态未知…'
-						: auth.envKeyPresent
-							? '环境变量 META_API_KEY 已设置（优先于已保存密钥）。'
-							: auth.stored
-								? '已保存密钥（muse auth）。'
-								: '未保存密钥 — 当前使用账号登录；也可以在这里粘贴 API 密钥。'}
-				</div>
-				<div className="mc-custom-row">
-					<input
-						className="mc-input"
-						type="password"
-						placeholder="粘贴 Meta API 密钥"
-						aria-label="Meta API 密钥"
-						autoComplete="off"
-						value={keyDraft}
-						disabled={authBusy}
-						onChange={(event: any) => setKeyDraft(event.target.value)}
-						onKeyDown={(event: any) => {
-							if (event.key !== 'Enter') return
-							event.preventDefault()
-							saveKey()
-						}}
-					/>
-					<GlassButton size="sm" material="tinted" className="bg-blue-600 text-white" disabled={authBusy || keyDraft.trim() === ''} onClick={() => saveKey()}>
-						{authBusy ? '保存中…' : '保存密钥'}
-					</GlassButton>
-					{auth !== null && auth.stored === true ? (
-						<GlassButton size="sm" material="tinted" className="bg-rose-600 text-white" disabled={authBusy} onClick={() => clearKey()}>
-							清除
+				<FoldSection id="mc-fold-effort" title="推理档位" summary={effortSummary} open={effortOpen} onToggle={() => setEffortOpen(!effortOpen)}>
+					<div className="mc-opt-row">
+						{EFFORT_OPTIONS.map((option) => {
+							const active = option.value === currentEffort
+							return (
+								<GlassButton
+									key={option.value}
+									size="sm"
+									aria-pressed={active}
+									title={option.value}
+									{...(active ? { material: 'tinted', className: 'bg-blue-600 text-white' } : {})}
+									onClick={() => changeEffort(option.value)}
+								>
+									{option.short}
+								</GlassButton>
+							)
+						})}
+					</div>
+				</FoldSection>
+				<FoldSection id="mc-fold-key" title="Meta API 密钥" summary={keySummary} open={keyOpen} onToggle={() => setKeyOpen(!keyOpen)}>
+					<div className="mc-mode-hint">
+						{auth === null
+							? '密钥状态未知…'
+							: auth.envKeyPresent
+								? '环境变量 META_API_KEY 已设置（优先于已保存密钥）。'
+								: auth.stored
+									? '已保存密钥（muse auth）。'
+									: '未保存密钥 — 当前使用账号登录；也可以在这里粘贴 API 密钥。'}
+					</div>
+					<div className="mc-custom-row">
+						<input
+							className="mc-input"
+							type="password"
+							placeholder="粘贴 Meta API 密钥"
+							aria-label="Meta API 密钥"
+							autoComplete="off"
+							value={keyDraft}
+							disabled={authBusy}
+							onChange={(event: any) => setKeyDraft(event.target.value)}
+							onKeyDown={(event: any) => {
+								if (event.key !== 'Enter') return
+								event.preventDefault()
+								saveKey()
+							}}
+						/>
+						<GlassButton size="sm" material="tinted" className="bg-blue-600 text-white" disabled={authBusy || keyDraft.trim() === ''} onClick={() => saveKey()}>
+							{authBusy ? '保存中…' : '保存密钥'}
 						</GlassButton>
-					) : null}
-				</div>
+						{auth !== null && auth.stored === true ? (
+							<GlassButton size="sm" material="tinted" className="bg-rose-600 text-white" disabled={authBusy} onClick={() => clearKey()}>
+								清除
+							</GlassButton>
+						) : null}
+					</div>
+					<div className="mc-mode-hint">密钥只经本机回环通过 stdin 交给 muse auth，不走命令行；保存后对之后启动的会话生效。</div>
+				</FoldSection>
 				<div className="mc-mode-hint">
 					{workspace === null ? null : `工作区：${workspace}`}
 					{currentRow === undefined ? null : ` 当前模型最坏单次预留 ${usd(currentRow.worstUsd)}`}
-					{models.length === 0 ? null : ' 切换模型会重启 Muse 会话（面板历史清空，花费账本保留）；目录里没有的模型按最贵价格预留额度。'}
-					{' 密钥只经本机回环通过 stdin 交给 muse auth，不走命令行；保存后对之后启动的会话生效。'}
 				</div>
 				{error === '' ? null : <div className="mc-error">{error}</div>}
 			</div>

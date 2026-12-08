@@ -102,6 +102,11 @@ function buttonByText(handle, text) {
 	return findAll(handle.tree, (el) => el.type === 'button' && labelText(el).trim() === text)[0]
 }
 
+/** The native fold toggle of a collapsible panel/section, by its data-fold title. */
+function foldButton(handle, title) {
+	return findAll(handle.tree, (el) => el.type === 'button' && el.props['data-fold'] === title)[0]
+}
+
 function inputByPlaceholder(handle, placeholder) {
 	return findAll(handle.tree, (el) => (el.type === 'input' || el.type === 'textarea') && el.props.placeholder === placeholder)[0]
 }
@@ -383,6 +388,7 @@ await check('toggle-badge-and-state', () => {
 await check('mode-picker-present', async () => {
 	seed()
 	const handle = mount(Panel, { sessionId: 'session-1' })
+	await press(handle, foldButton(handle, '审批模式'))
 	const active = buttonByText(handle, '按需审批')
 	assert.ok(active, 'approval mode buttons rendered')
 	assert.equal(active.props['aria-pressed'], true, 'live session mode is pressed')
@@ -411,6 +417,7 @@ await check('settings-strip-model-picker', async () => {
 	const text = textOf(handle.tree)
 	assert.ok(text.includes('K:\\\\Redshift') || text.includes('Redshift'), 'workspace shown in settings strip')
 	assert.ok(text.includes('最坏单次预留'), 'current model reserve hint shown')
+	await press(handle, foldButton(handle, '模型'))
 	const live = buttonByText(handle, 'muse-wonder-1.0')
 	assert.ok(live, 'model buttons rendered')
 	assert.equal(live.props['aria-pressed'], true, 'shows the live session model, not the catalog default')
@@ -434,6 +441,7 @@ await check('settings-strip-custom-model', async () => {
 		}
 	})
 	const handle = mount(Panel, { sessionId: 'session-1' })
+	await press(handle, foldButton(handle, '模型'))
 	assert.ok(buttonByText(handle, 'muse-ember-1.0'), 'unpriced catalog model (ember) is listed')
 	const field = inputByPlaceholder(handle, '自定义模型名，如 muse-ember-1.1')
 	assert.ok(field, 'custom model input present')
@@ -454,6 +462,7 @@ await check('budget-config-fixed-hint', () => {
 await check('effort-tier-buttons', async () => {
 	seed({ effort: 'high' })
 	const handle = mount(Panel, { sessionId: 'session-1' })
+	await press(handle, foldButton(handle, '推理档位'))
 	const active = buttonByText(handle, '高')
 	assert.ok(active, 'effort tier buttons rendered')
 	assert.equal(active.props['aria-pressed'], true, 'standing effort tier is_highlighted')
@@ -466,12 +475,71 @@ await check('effort-tier-buttons', async () => {
 	assert.deepEqual(call.body, { effort: 'ultra' })
 })
 
-// ── 9e. API key block ───────────────────────────────────────────────────────
+// ── 9e. collapsible panels ──────────────────────────────────────────────────
+await check('panels-collapsible', async () => {
+	// Budget card: folded by default (head + progress track only); expanding
+	// reveals the detail and the adjust entry; re-folding hides them again.
+	const unlocked = { ...lockedBudget, locked: false, status: 'ok', spentUsd: 1.5, remainingUsd: 8.5 }
+	const budgetHandle = mount(BudgetBar, { budget: unlocked })
+	let text = textOf(budgetHandle.tree)
+	assert.ok(text.includes('花费 $1.50 / $10.00'), 'budget head stays visible while folded')
+	assert.ok(!text.includes('安全预留'), 'budget detail hidden while folded')
+	assert.equal(buttonByText(budgetHandle, '调整上限'), undefined, 'adjust entry hidden while folded')
+	const budgetFold = foldButton(budgetHandle, '花费')
+	assert.ok(budgetFold, 'budget fold toggle present')
+	assert.equal(budgetFold.props['aria-expanded'], false, 'budget starts folded')
+	await press(budgetHandle, budgetFold)
+	text = textOf(budgetHandle.tree)
+	assert.ok(text.includes('安全预留'), 'budget detail shown after expand')
+	assert.equal(foldButton(budgetHandle, '花费').props['aria-expanded'], true, 'budget aria-expanded flips')
+	await press(budgetHandle, buttonByText(budgetHandle, '调整上限'))
+	assert.ok(buttonByText(budgetHandle, '$25'), 'cap presets shown in the adjust area')
+	await press(budgetHandle, foldButton(budgetHandle, '花费'))
+	assert.ok(!textOf(budgetHandle.tree).includes('安全预留'), 'budget re-folds')
+
+	// Locked budget never folds: no toggle, detail stays visible.
+	const lockedHandle = mount(BudgetBar, { budget: lockedBudget })
+	assert.equal(foldButton(lockedHandle, '花费'), undefined, 'no fold toggle while locked')
+	assert.ok(textOf(lockedHandle.tree).includes('安全预留'), 'locked budget detail stays visible')
+
+	// Settings sections: folded by default, heads carry the current values,
+	// bodies render only while open (and leave the tree when re-folded).
+	seed({
+		budget: {
+			capUsd: 10, spentUsd: 0, remainingUsd: 10, reservedUsd: 6.592, availableUsd: 3.408,
+			locked: false, status: 'ok', calls: 0, capSource: 'panel',
+			models: [
+				{ modelId: 'muse-wonder-1.0', label: 'Wonder', inputUsd: 4, outputUsd: 20, worstUsd: 6.592, isDefault: false },
+				{ modelId: 'muse-spark-1.3-contributor', label: 'Spark', inputUsd: 0.1, outputUsd: 0.2, worstUsd: 0.1264, isDefault: true }
+			]
+		}
+	})
+	const handle = mount(Panel, { sessionId: 'session-1' })
+	text = textOf(handle.tree)
+	assert.equal(buttonByText(handle, 'muse-spark-1.3-contributor'), undefined, 'model buttons hidden while folded')
+	assert.ok(text.includes('muse-wonder-1.0'), 'folded model head shows the live model')
+	assert.ok(text.includes('按需审批'), 'folded mode head shows the current mode')
+	assert.equal(buttonByText(handle, '未匹配询问'), undefined, 'mode buttons hidden while folded')
+	assert.equal(inputByPlaceholder(handle, '粘贴 Meta API 密钥'), undefined, 'key field hidden while folded')
+	for (const title of ['模型', '审批模式', '推理档位', 'Meta API 密钥']) {
+		const head = foldButton(handle, title)
+		assert.ok(head, 'fold head present: ' + title)
+		assert.equal(head.props['aria-expanded'], false, 'section starts folded: ' + title)
+	}
+	await press(handle, foldButton(handle, '模型'))
+	assert.ok(buttonByText(handle, 'muse-spark-1.3-contributor'), 'model buttons appear after expand')
+	assert.equal(foldButton(handle, '模型').props['aria-expanded'], true, 'model aria-expanded flips')
+	await press(handle, foldButton(handle, '模型'))
+	assert.equal(buttonByText(handle, 'muse-spark-1.3-contributor'), undefined, 'model buttons hidden after re-fold')
+})
+
+// ── 9f. API key block ───────────────────────────────────────────────────────
 await check('api-key-block', async () => {
 	seed()
 	const handle = mount(Panel, { sessionId: 'session-1' })
 	const text = textOf(handle.tree)
 	assert.ok(text.includes('Meta API 密钥'), 'api key section labelled')
+	await press(handle, foldButton(handle, 'Meta API 密钥'))
 	const field = inputByPlaceholder(handle, '粘贴 Meta API 密钥')
 	assert.ok(field, 'key password field present')
 	assert.equal(field.props.type, 'password', 'key field is a password input')
