@@ -1,0 +1,8 @@
+/* Tailwind v4 utilities ONLY (no preflight: the host page owns its reset).
+ * The build script scans the vendored Liquid Glass components and this
+ * package's client source, so every utility class they use gets generated
+ * into glass-utilities.css, which the client bundle embeds as text. */
+@import "tailwindcss/utilities.css";
+
+@source "../vendor/liquid-glass";
+@source "./client.tsx";

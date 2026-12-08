@@ -441,6 +441,48 @@ test('roundUsd / formatUsd 的输出符合面板文案约定', () => {
 	assert.equal(formatUsd(undefined), '$?')
 })
 
+test('forceCapUsd：插件配置里的上限压过账本旧值，面板调整后来源变为 panel', (t) => {
+	const env = fixture(t)
+	const first = env.guard('forced')
+	first.setCap(25)
+	assert.equal(first.snapshot().capSource, 'panel')
+	assert.equal(first.capUsd, 25)
+
+	// Same ledger, but this boot carries an explicit config cap: it wins.
+	const configured = new SpendGuard({
+		catalogDir: env.catalogDir,
+		stateFile: join(env.root, 'forced.json'),
+		forceCapUsd: 50
+	})
+	assert.equal(configured.capUsd, 50, 'config capUsd 应当压过账本里的 25')
+	assert.equal(configured.snapshot().capSource, 'config')
+
+	// Without the config cap the ledger value (now 50, written back at boot) rules.
+	const plain = env.guard('forced')
+	assert.equal(plain.capUsd, 50)
+	assert.equal(plain.snapshot().capSource, 'config', '账本保存来源后重载仍能读到')
+
+	// Invalid config caps are ignored, never brick the guard.
+	const invalid = new SpendGuard({
+		catalogDir: env.catalogDir,
+		stateFile: join(env.root, 'forced.json'),
+		forceCapUsd: 200_000
+	})
+	assert.equal(invalid.capUsd, 50)
+})
+
+test('nearRatio：快照携带阈值，status 在剩余低于阈值时为 near', (t) => {
+	const env = fixture(t)
+	const guard = env.guard('warn', { nearRatio: 0.5 })
+	assert.equal(guard.snapshot().nearRatio, 0.5)
+	guard.recordUsage({ sessionId: 'ses_w', cumulative: { cost: { usd: 6 } } })
+	assert.equal(guard.snapshot().status, 'near', '剩余 $4 < 上限 $10 × 0.5')
+	const fallback = env.guard('warn-default')
+	assert.equal(fallback.snapshot().nearRatio, 0.2, '未配置时默认 0.2')
+	const invalid = env.guard('warn-invalid', { nearRatio: 5 })
+	assert.equal(invalid.snapshot().nearRatio, 0.2, '越界值回退默认')
+})
+
 test('snapshot 全是可 JSON 序列化的普通值', (t) => {
 	const env = fixture(t)
 	const guard = env.guard()

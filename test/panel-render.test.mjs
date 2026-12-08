@@ -1,220 +1,121 @@
 /**
- * Render-level test for the Muse Code panel.
+ * Render-level test for the Muse Code panel (Liquid Glass build).
  *
- * Loads the real `lib/client.js` into a vm sandbox with a minimal hook runtime
- * and drives the actual components (`Panel`, `Toggle`, `ApprovalCard`,
- * `QuestionCard`, `BudgetBar`, `SandboxNotice`) through the states the panel
- * has to survive:
+ * Loads the built `lib/client.js` bundle into a vm sandbox with the mini
+ * React runtime from `test/mini-harness.mjs` and drives the actual
+ * components (`Panel`, `Toggle`, `ApprovalCard`, `QuestionCard`,
+ * `BudgetBar`, `SandboxNotice`, plus the vendored Liquid Glass controls
+ * they render) through the states the panel has to survive:
  *
- *  - idle session with the sandbox unavailable (amber strip + probe buttons);
+ *  - slot/tab registration (`conversation.input.left`,
+ *    `sidebar.right.pane.tab` key `muse-code`, tab type);
+ *  - idle session with the sandbox unavailable (amber strip + probe);
  *  - unsandboxed mode on (red strip + the only control that can turn it off);
  *  - sandbox available (no strip at all);
- *  - locked spend guard (budget strip, unlock forms, composer disabled);
+ *  - locked spend guard (budget card, preset chips + slider raise the cap,
+ *    composer disabled, slide-to-confirm reset present);
  *  - approval cards (decision buttons, feedback only where declared);
  *  - multi-question cards (every question answered, one submit, one POST);
  *  - transcript item kinds, including the filtered housekeeping kinds;
- *  - the composer toggle's badge and pressed state.
+ *  - the composer toggle's badge and pressed state;
+ *  - the approval-mode picker carrying the host's mode options.
  *
  * It never starts Muse, never touches the DSH host and never writes files.
- *
- * Run: node test/panel-render.test.mjs
+ * Run `npm run build` first, then: node test/panel-render.test.mjs
  */
-import fs from 'node:fs'
-import vm from 'node:vm'
 import assert from 'node:assert/strict'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const TARGET = fileURLToPath(new URL('../lib/client.js', import.meta.url))
-const raw = fs.readFileSync(TARGET, 'utf8')
-const marker = 'const module = { exports: {} }'
-assert.equal(raw.split(marker).length, 2, 'factory marker appears exactly once')
-const instrumented = raw.replace(
-	marker,
-	`${marker}\n\t\tmodule.exports.__test = { store, Toggle, Panel, ApprovalCard, QuestionCard, BudgetBar, SandboxNotice }`
-)
+import { createRenderer, findAll, loadClientBundle, textOf } from './mini-harness.mjs'
 
-// ── minimal hook runtime ────────────────────────────────────────────────────
-let activeInstance = null
-const calls = []
-let spec
+const HERE = dirname(fileURLToPath(import.meta.url))
+const CLIENT_PATH = join(HERE, '..', 'lib', 'client.js')
 
-const ReactImpl = {
-	createElement(type, props, ...children) {
-		return { type, props: props ?? {}, children: children.flat(Infinity) }
-	},
-	useState(initial) {
-		const instance = activeInstance
-		const index = instance.cursor
-		instance.cursor += 1
-		if (!(index in instance.slots)) {
-			instance.slots[index] = { value: typeof initial === 'function' ? initial() : initial }
-		}
-		const slot = instance.slots[index]
-		return [slot.value, (next) => {
-			slot.value = typeof next === 'function' ? next(slot.value) : next
-			instance.pending = true
-			if (typeof instance.notify === 'function') instance.notify()
-		}]
-	},
-	useEffect(fn) {
-		const instance = activeInstance
-		const index = instance.cursor
-		instance.cursor += 1
-		if (instance.effects.has(index)) return
-		instance.effects.add(index)
-		const cleanup = fn()
-		if (typeof cleanup === 'function') instance.cleanups.push(cleanup)
-	},
-	useRef(initial) {
-		const instance = activeInstance
-		const index = instance.cursor
-		instance.cursor += 1
-		if (!(index in instance.refs)) instance.refs[index] = { current: initial }
-		return instance.refs[index]
-	},
-	useCallback(fn) {
-		activeInstance.cursor += 1
-		return fn
-	}
-}
+const { exports: clientExports, fetchCalls: calls, eventSources, internals } = loadClientBundle(CLIENT_PATH)
+assert.equal(typeof clientExports.apply, 'function', 'bundle exports apply')
+assert.equal(Array.from(clientExports.inject).join(','), 'slots', 'bundle exports inject [slots]')
+const { store, Toggle, Panel, ApprovalCard, QuestionCard, BudgetBar } = clientExports.__test
+assert.ok(store && Toggle && Panel && ApprovalCard && QuestionCard && BudgetBar, '__test handle exposes components')
 
-const eventSources = []
-const sandbox = {
-	window: { __ModuleLoader__: { load: (value) => { spec = value } } },
-	document: {
-		getElementById: () => null,
-		createElement: () => ({ id: '', textContent: '', remove() {} }),
-		head: { appendChild: () => {} }
-	},
-	EventSource: class {
-		constructor(url) { this.url = url; eventSources.push(this) }
-		close() { this.closed = true }
-	},
-	fetch: async (url, init) => {
-		calls.push({ url, init, body: init && init.body ? JSON.parse(init.body) : undefined })
-		return { ok: true, status: 200, json: async () => ({ ok: true }) }
-	},
-	console
-}
-vm.runInNewContext(instrumented, sandbox, { filename: 'client.js' })
-assert.ok(spec, 'client.js must call window.__ModuleLoader__.load')
-const mod = spec.factory((name) => {
-	assert.equal(name, 'react', 'only react may be required')
-	return ReactImpl
-})
-const { store, Toggle, Panel, ApprovalCard, QuestionCard, BudgetBar, SandboxNotice } = mod.__test
+const mount = (component, props) => createRenderer(internals).mount(component, props)
 
-// Required client context: `apply` registers the tab type and the slots.
+// ── registration capture ────────────────────────────────────────────────────
+const slotEntries = []
+const tabTypes = []
 const sidebarCalls = { openTab: [], close: [] }
-mod.apply({
+clientExports.apply({
 	effect(fn) { const cleanup = fn(); if (typeof cleanup === 'function') cleanup() },
 	slots: {
-		inject(seat, factory) { factory() },
-		register(registration, component) { return component }
+		inject(seat, factory) { factory(); return () => {} },
+		register(registration, component) { slotEntries.push({ ...registration, component }); return () => {} }
 	},
-	inject(names, callback) { callback({ get: () => ({ register: () => () => {} }) }) },
+	inject(names, callback) { callback({ get: () => ({ register: (definition) => { tabTypes.push(definition); return () => {} } }) }) },
 	get: (name) => (name === 'sidebarRight'
 		? { openTab: (kind, options) => sidebarCalls.openTab.push({ kind, options }), close: (id) => sidebarCalls.close.push(id) }
 		: undefined)
 })
 
-// ── render helpers ──────────────────────────────────────────────────────────
-// A tiny recursive renderer: host elements stay as `{type, props, children}`,
-// function components are invoked (once per stable path) so nested components
-// such as `SandboxNotice`, `BudgetBar` or `Item` render for real.
-function mount(component, props) {
-	const instances = new Map()
-	let pending = false
-	let tree
-
-	const getInstance = (path) => {
-		let instance = instances.get(path)
-		if (instance === undefined) {
-			instance = { cursor: 0, slots: [], effects: new Set(), refs: {}, pending: false, cleanups: [] }
-			instance.notify = () => { pending = true }
-			instances.set(path, instance)
-		}
-		return instance
-	}
-
-	const renderNode = (node, path) => {
-		if (node === null || node === undefined || typeof node !== 'object') return node
-		if (Array.isArray(node)) return node.map((child, i) => renderNode(child, `${path}/${i}`))
-		if (typeof node.type === 'function') {
-			const name = node.type.name || 'anon'
-			const instance = getInstance(`${path}#${name}`)
-			instance.cursor = 0
-			activeInstance = instance
-			let output
-			try {
-				output = node.type(node.props)
-			} finally {
-				activeInstance = null
-			}
-			const children = renderNode(output, `${path}#${name}`)
-			return { type: 'component', props: node.props, children: Array.isArray(children) ? children : [children] }
-		}
-		const children = (node.children ?? []).map((child, i) => renderNode(child, `${path}/${i}`))
-		return { type: node.type, props: node.props, children }
-	}
-
-	const settle = () => {
-		let guard = 0
-		do {
-			pending = false
-			tree = renderNode({ type: component, props, children: [] }, 'root')
-			guard += 1
-		} while (pending && guard < 20)
-		return tree
-	}
-
-	settle()
-	return {
-		get tree() { return tree },
-		rerender() {
-			pending = true
-			return settle()
-		}
-	}
-}
-
-function walk(node, visit) {
-	if (node === null || node === undefined || typeof node !== 'object') return
-	if (Array.isArray(node)) {
-		for (const child of node) walk(child, visit)
-		return
-	}
-	visit(node)
-	for (const child of node.children ?? []) walk(child, visit)
-}
-
-function findAll(node, predicate) {
-	const found = []
-	walk(node, (element) => { if (predicate(element)) found.push(element) })
-	return found
-}
-
-function textOf(node) {
-	if (typeof node === 'string') return node
-	if (node === null || node === undefined || typeof node !== 'object') return ''
-	if (Array.isArray(node)) return node.map(textOf).join('')
-	return (node.children ?? []).map(textOf).join('')
-}
-
+// ── interaction helpers ─────────────────────────────────────────────────────
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
+const fakeEvent = () => ({
+	preventDefault() {},
+	stopPropagation() {},
+	currentTarget: {},
+	target: {},
+	persist() {},
+	defaultPrevented: false,
+	button: 0,
+	buttons: 0,
+	pointerId: 1,
+	pointerType: 'mouse',
+	clientX: 0,
+	clientY: 0,
+	detail: 1,
+	type: 'click'
+})
+
+/**
+ * Button label text as a reader sees it: glass components render invisible
+ * measuring copies and aria-hidden letter animations next to the real label,
+ * so skip <style> rules, `invisible` measuring spans and aria-hidden subtrees.
+ */
+function labelText(node) {
+	if (typeof node === 'string') return node
+	if (typeof node === 'number') return String(node)
+	if (node === null || node === undefined || typeof node !== 'object') return ''
+	if (Array.isArray(node)) return node.map(labelText).join('')
+	if (node.type === 'style') return ''
+	if (node.props?.['aria-hidden'] === true) return ''
+	if (typeof node.props?.className === 'string' && node.props.className.includes('invisible')) return ''
+	return (node.children ?? []).map(labelText).join('')
+}
 
 function buttonByText(handle, text) {
-	return findAll(handle.tree, (el) => el.type === 'button' && textOf(el).trim() === text)[0]
+	return findAll(handle.tree, (el) => el.type === 'button' && labelText(el).trim() === text)[0]
 }
 
 function inputByPlaceholder(handle, placeholder) {
 	return findAll(handle.tree, (el) => (el.type === 'input' || el.type === 'textarea') && el.props.placeholder === placeholder)[0]
 }
 
+function inputByLabel(handle, label) {
+	return findAll(handle.tree, (el) => (el.type === 'input' || el.type === 'textarea') && el.props['aria-label'] === label)[0]
+}
+
 async function press(handle, button) {
 	assert.ok(button, 'button to press must exist')
 	assert.notEqual(button.props.disabled, true, 'pressed button must be enabled')
-	button.props.onClick()
+	try {
+		button.props.onClick(fakeEvent())
+	} catch (error) {
+		// UI SDK's Button runs its press bookkeeping after the consumer's
+		// onClick; that bookkeeping reads the activation event a real
+		// pointerdown would have stored, which the mini DOM never produced.
+		// The consumer handler has already run by then — every press below
+		// asserts its fetch, so a genuinely broken handler still fails.
+		if (!/defaultPrevented/.test(String(error?.message ?? error))) throw error
+	}
 	handle.rerender()
 	await flush()
 	handle.rerender()
@@ -222,12 +123,13 @@ async function press(handle, button) {
 
 function type(handle, field, value) {
 	assert.ok(field, 'field to type into must exist')
-	field.props.onChange({ target: { value } })
+	const event = { target: { value }, currentTarget: { value } }
+	field.props.onChange(event)
 	handle.rerender()
 }
 
 /** Reset the shared store to one complete snapshot. */
-function seed(overrides) {
+function seed(overrides = {}) {
 	store.set({
 		enabled: true,
 		status: 'idle',
@@ -252,6 +154,14 @@ async function check(name, fn) {
 	console.log(`PASS  ${name}`)
 }
 
+// ── 0. registration ─────────────────────────────────────────────────────────
+await check('slot-and-tab-registration', () => {
+	assert.ok(slotEntries.some((entry) => entry.name === 'conversation.input.left' && typeof entry.component === 'function'), 'composer toggle slot')
+	assert.ok(slotEntries.some((entry) => entry.name === 'sidebar.right.pane.tab' && entry.key === 'muse-code'), 'panel slot key muse-code')
+	const tabType = tabTypes.find((definition) => definition?.id === 'muse-code')
+	assert.ok(tabType !== undefined && tabType.kind === 'muse-code', 'tab type { id: muse-code, kind: muse-code }')
+})
+
 // ── 1. idle panel with the sandbox unavailable ──────────────────────────────
 await check('panel-idle-sandbox-unavailable', () => {
 	seed()
@@ -263,7 +173,7 @@ await check('panel-idle-sandbox-unavailable', () => {
 	assert.ok(text.includes('Muse 无法在本机启用沙箱'), 'amber strip shown')
 	assert.ok(text.includes('sandboxAvailability = unavailable'), 'reason shown')
 	assert.ok(buttonByText(handle, '检测沙箱'), 'probe button present')
-	assert.ok(buttonByText(handle, '允许无沙箱运行（危险）'), 'danger opt-in present')
+	assert.ok(text.includes('滑动开启无沙箱模式（危险）'), 'slide-to-confirm enable present')
 	assert.equal(store.tabId, 'tab-9', 'tab id captured for closePanel')
 	assert.ok(inputByPlaceholder(handle, '交给 Muse Code 的任务，回车发送（Shift+回车换行）'), 'composer placeholder')
 })
@@ -291,45 +201,57 @@ await check('panel-sandbox-available', () => {
 })
 
 // ── 4. locked spend guard ───────────────────────────────────────────────────
+const lockedBudget = {
+	capUsd: 10,
+	spentUsd: 10,
+	remainingUsd: 0,
+	reservedUsd: 6.591988,
+	availableUsd: 0,
+	locked: true,
+	lockedCode: 'cap-reached',
+	lockedReason: '已达到花费上限。',
+	status: 'locked',
+	calls: 3,
+	capSource: 'panel'
+}
+
 await check('panel-budget-locked', () => {
-	seed({
-		status: 'off',
-		budget: {
-			capUsd: 10,
-			spentUsd: 10,
-			remainingUsd: 0,
-			reservedUsd: 6.591988,
-			availableUsd: 0,
-			locked: true,
-			lockedCode: 'cap-reached',
-			lockedReason: '已达到花费上限。',
-			status: 'locked'
-		}
-	})
+	seed({ status: 'off', budget: lockedBudget })
 	const handle = mount(Panel, { sessionId: 'session-1' })
 	const text = textOf(handle.tree)
-	assert.ok(text.includes('花费 $10.00 / $10.00'), 'spend strip shown')
+	assert.ok(text.includes('花费 $10.00 / $10.00'), 'spend card shown')
 	assert.ok(text.includes('已达到花费上限'), 'reason shown')
-	assert.ok(buttonByText(handle, '提高上限'), 'raise-cap control')
-	assert.ok(buttonByText(handle, '重置花费记录'), 'reset control')
-	const textarea = findAll(handle.tree, (el) => el.type === 'textarea')[0]
+	assert.ok(buttonByText(handle, '$25'), 'preset raise-cap chip present while locked')
+	const textarea = findAll(handle.tree, (el) => el.type === 'textarea' && String(el.props.placeholder ?? '').includes('已触发花费上限'))[0]
+	assert.ok(textarea, 'locked composer textarea present (glass inputs render mirror textareas too)')
 	assert.equal(textarea.props.disabled, true, 'composer disabled while locked')
-	assert.ok(String(textarea.props.placeholder).includes('已触发花费上限'), 'locked placeholder')
 })
 
-await check('budget-raise-cap-form', async () => {
-	seed({
-		status: 'off',
-		budget: { capUsd: 10, spentUsd: 10, remainingUsd: 0, reservedUsd: 6.59, availableUsd: 0, locked: true, lockedReason: '已达上限。', status: 'locked' }
-	})
-	const handle = mount(BudgetBar, { budget: store.get().budget })
-	await press(handle, buttonByText(handle, '提高上限'))
-	const field = inputByPlaceholder(handle, undefined) ?? findAll(handle.tree, (el) => el.type === 'input' && el.props['aria-label'] === '花费上限（美元）')[0]
-	type(handle, field, '25')
-	await press(handle, buttonByText(handle, '保存上限'))
-	const call = calls[calls.length - 1]
+await check('budget-preset-and-slider-raise-cap', async () => {
+	const handle = mount(BudgetBar, { budget: lockedBudget })
+	// Slide-to-confirm reset is present with its real promise handler.
+	const slide = findAll(handle.tree, (el) => el.type === 'component' && el.props.children === '滑动重置花费记录')[0]
+	assert.ok(slide, 'slide-to-confirm reset present')
+	assert.equal(typeof slide.props.onConfirm, 'function', 'reset carries a real onConfirm promise')
+
+	// One-tap preset.
+	await press(handle, buttonByText(handle, '$25'))
+	let call = calls[calls.length - 1]
 	assert.equal(call.url, '/plugins/dsh-muse-code/budget')
 	assert.deepEqual(call.body, { action: 'set-cap', capUsd: 25 })
+
+	// Slider drags the draft; the exact input shows it; 保存上限 posts it.
+	const slider = findAll(handle.tree, (el) => el.type === 'component' && el.props.label === '花费上限（美元）' && typeof el.props.onChange === 'function')[0]
+	assert.ok(slider, 'RangeSlider present')
+	slider.props.onChange(42)
+	handle.rerender()
+	const field = inputByLabel(handle, '花费上限（美元）')
+	assert.ok(field, 'exact cap input present')
+	assert.equal(String(field.props.value), '42', 'slider moved the draft input')
+	await press(handle, buttonByText(handle, '保存上限'))
+	call = calls[calls.length - 1]
+	assert.equal(call.url, '/plugins/dsh-muse-code/budget')
+	assert.deepEqual(call.body, { action: 'set-cap', capUsd: 42 })
 })
 
 // ── 5. approval cards ───────────────────────────────────────────────────────
@@ -385,16 +307,19 @@ await check('question-card-multi-question', async () => {
 	assert.ok(text.includes('要改哪些包？'), 'first question')
 	assert.ok(text.includes('可多选（最多 2 项）'), 'multi hint')
 	assert.ok(text.includes('每个问题都选好后再一起提交'), 'incomplete hint')
-	const submit = buttonByText(handle, '提交回答')
-	assert.equal(submit.props.disabled, true, 'submit disabled until every answer is usable')
+
+	const before = calls.length
+	const guardedSubmit = buttonByText(handle, '提交回答')
+	assert.ok(guardedSubmit, 'submit button present')
+	assert.equal(guardedSubmit.props.disabled, true, 'submit disabled until every answer is usable')
+	assert.equal(calls.length, before, 'no POST before completion')
 
 	await press(handle, buttonByText(handle, 'core'))
 	await press(handle, buttonByText(handle, 'web'))
 	const field = inputByPlaceholder(handle, '输入回答')
+	assert.ok(field, 'free-text field present')
 	type(handle, field, '顺手更新 README')
-	const ready = buttonByText(handle, '提交回答')
-	assert.equal(ready.props.disabled, false, 'submit enabled once both are answered')
-	await press(handle, ready)
+	await press(handle, buttonByText(handle, '提交回答'))
 	const call = calls[calls.length - 1]
 	assert.equal(call.url, '/plugins/dsh-muse-code/answer')
 	assert.equal(call.body.userInputId, 'u1')
@@ -436,12 +361,27 @@ await check('toggle-badge-and-state', () => {
 	})
 	const handle = mount(Toggle, { sessionId: 'session-1' })
 	const button = findAll(handle.tree, (el) => el.type === 'button')[0]
+	assert.ok(button, 'toggle renders a host button')
 	assert.equal(button.props['aria-pressed'], true, 'pressed while enabled')
-	assert.ok(textOf(handle.tree).includes('2'), 'approval badge count')
+	const text = textOf(handle.tree)
+	assert.ok(text.includes('Muse'), 'toggle label')
+	assert.ok(text.includes('2'), 'approval badge count')
 	assert.match(String(button.props.title), /已开启/)
 })
 
-// ── 9. nothing leaked (the store must not keep an EventSource after dispose) ─
+// ── 9. approval-mode picker ─────────────────────────────────────────────────
+await check('mode-picker-present', () => {
+	seed()
+	const handle = mount(Panel, { sessionId: 'session-1' })
+	const select = findAll(handle.tree, (el) => el.type === 'component' && el.props.label === '审批模式')[0]
+	assert.ok(select, 'GlassSelect mode picker rendered')
+	assert.equal(select.props.value, 'onRequest', 'shows the live session mode')
+	const values = (select.props.options ?? []).map((option) => option.value)
+	assert.equal(Array.from(values).join(','), 'onRequest,promptUnmatched,allowAll,denyUnmatched')
+	assert.equal(typeof select.props.onValueChange, 'function', 'mode change posts to /mode')
+})
+
+// ── 10. nothing leaked (the store must have opened its EventSource) ─────────
 await check('no-stray-eventsource', () => {
 	assert.ok(eventSources.length >= 1, 'a stream was opened by subscribe')
 })

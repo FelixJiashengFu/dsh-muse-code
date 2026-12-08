@@ -1,3 +1,10 @@
+# Muse Code 插件行。capUsd / warnRatio 均为可选配置（见 lib/index.js 的 Config）：
+# - capUsd：硬性花费上限（美元，0.01–100000）。填写后每次启动以它为准；
+#   不填则使用面板里保存的值（新账本默认 $10）。改完需要重载插件（或重启 DSH）。
+# - warnRatio：剩余额度低于上限的此比例时花费栏变琥珀色（0.05–0.9，默认 0.2）。
 - insert:
     - id: muse-code
       name: dsh-muse-code
+      config:
+        # capUsd: 10
+        # warnRatio: 0.2

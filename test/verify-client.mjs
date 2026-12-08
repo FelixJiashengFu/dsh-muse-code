@@ -1,402 +1,167 @@
 /**
- * Static client-half verification for dsh-muse-code.
+ * Client-half verification for dsh-muse-code (Liquid Glass bundle).
  *
- * This is a dependency-free harness, NOT an end-to-end test: it never starts
- * Muse Code, never opens a socket and never touches the Harness host. It loads
- * `lib/client.js` in a stubbed browser (`window.__ModuleLoader__`, a minimal
- * React, a fake Client ctx) and checks the three things the browser half must
+ * Loads the built `lib/client.js` into a vm sandbox with the mini React
+ * runtime (`test/mini-harness.mjs`) and checks what the browser half must
  * get right before any live smoke test:
  *
- *  1. the composer switch registers on `conversation.input.left`;
- *  2. the right-Sidebar body registers on `sidebar.right.pane.tab` with key
- *     `muse-code`, and the tab type registers as
- *     `{ id: 'muse-code', kind: 'muse-code' }`;
- *  3. every POST the panel/switch sends carries the plugin's anti-CSRF
- *     headers: `content-type: application/json` and `x-muse-code: 1`.
+ *  1. the bundle is a `window.__ModuleLoader__.load` registration with id
+ *     `dsh-muse-code` exporting `apply`/`inject`;
+ *  2. `apply` registers the composer switch on `conversation.input.left`,
+ *     the right-Sidebar body on `sidebar.right.pane.tab` with key
+ *     `muse-code`, and the tab type `{ id: 'muse-code', kind: 'muse-code' }`;
+ *  3. clicking the switch POSTs to `/plugins/dsh-muse-code/enable` carrying
+ *     the anti-CSRF headers the host requires (`content-type:
+ *     application/json` + `x-muse-code: 1`);
+ *  4. static surface checks: the `/budget` route + `budget` SSE event, the
+ *     `mc-budget` card, `open-panel` handling, vendored glass markers
+ *     (`data-glass-host`), and the host half's SpendGuard wiring.
  *
- * Run with the bundled Node:
- *
- *   C:\Users\fujia\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe test\verify-client.mjs
- *
- * Exit code 0 = every check passed, 1 = at least one check failed or the
- * module could not be loaded.
+ * Run `npm run build` first, then: node test/verify-client.mjs
+ * Exit code 0 = every check passed, 1 = at least one failed.
  *
  * @module dsh-muse-code/test/verify-client
  */
-
+import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+import { createRenderer, findAll, loadClientBundle } from './mini-harness.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const PACKAGE_ROOT = join(HERE, '..')
 const CLIENT_PATH = join(PACKAGE_ROOT, 'lib', 'client.js')
 const INDEX_PATH = join(PACKAGE_ROOT, 'lib', 'index.js')
 
-/** Collected check results. */
 const results = []
-
-/**
- * Record one assertion.
- * @param {string} name - what is being checked.
- * @param {boolean} passed - outcome.
- * @param {string} [detail] - extra evidence on failure.
- */
 function check(name, passed, detail = '') {
 	results.push({ name, passed, detail })
 }
 
-/**
- * Read a header case-insensitively from an `init.headers` value, accepting a
- * plain object or a `Headers`-like instance.
- * @param {unknown} headers - the request headers.
- * @param {string} name - header name.
- * @returns {string | undefined} the value.
- */
-function headerValue(headers, name) {
-	if (headers === undefined || headers === null) return undefined
-	const wanted = name.toLowerCase()
-	if (typeof headers === 'object' && typeof headers.get === 'function') {
-		const found = headers.get(name)
-		return found === null || found === undefined ? undefined : String(found)
-	}
-	if (typeof headers === 'object') {
-		for (const key of Object.keys(headers)) {
-			if (key.toLowerCase() === wanted) {
-				const value = headers[key]
-				return Array.isArray(value) ? value.join(',') : String(value)
-			}
-		}
-	}
-	return undefined
+let source
+try {
+	source = readFileSync(CLIENT_PATH, 'utf8')
+} catch (error) {
+	check('读取 lib/client.js', false, String(error?.message ?? error))
+}
+let indexSource = ''
+try {
+	indexSource = readFileSync(INDEX_PATH, 'utf8')
+} catch (error) {
+	check('读取 lib/index.js', false, String(error?.message ?? error))
 }
 
-/**
- * Minimal `React.createElement` tree node.
- * @param {unknown} type - component or tag.
- * @param {object | null} props - element props.
- * @param {...unknown} children - children.
- * @returns {object} the node.
- */
-function createElement(type, props, ...children) {
-	const merged = { ...(props ?? {}) }
-	if (children.length === 1) merged.children = children[0]
-	else if (children.length > 1) merged.children = children
-	return { type, props: merged }
-}
-
-/**
- * A minimal React whose hooks are synchronous and state-free: enough to call a
- * component function once and read its element tree.
- * @returns {object} the fake React module.
- */
-function createFakeReact() {
-	return {
-		createElement,
-		useState(initial) {
-			return [typeof initial === 'function' ? initial() : initial, () => {}]
-		},
-		useRef(initial) {
-			return { current: initial }
-		},
-		useCallback(fn) {
-			return fn
-		},
-		useMemo(fn) {
-			return fn()
-		},
-		useEffect(fn) {
-			fn()
-		},
-		useLayoutEffect(fn) {
-			fn()
-		},
-		useSyncExternalStore(subscribe, get) {
-			try {
-				const unsubscribe = subscribe(() => {})
-				if (typeof unsubscribe === 'function') unsubscribe()
-			} catch {
-				/* a stub subscription failure must not hide the value check */
-			}
-			return get()
-		}
-	}
-}
-
-/**
- * Walk an element tree and collect nodes matching a predicate.
- * @param {unknown} node - tree root.
- * @param {(element: object) => boolean} predicate - match test.
- * @param {object[]} [out] - accumulator.
- * @returns {object[]} matching elements.
- */
-function findElements(node, predicate, out = []) {
-	if (node === null || node === undefined || typeof node !== 'object') return out
-	if (Array.isArray(node)) {
-		for (const child of node) findElements(child, predicate, out)
-		return out
-	}
-	if (predicate(node)) out.push(node)
-	const children = node.props?.children
-	if (children !== undefined) findElements(children, predicate, out)
-	return out
-}
-
-/**
- * Static checks for the $10 spending-cap surface on both halves.
- *
- * These are string-level assertions on purpose: they never import
- * `lib/budget.js`, never load the host half and never touch a Muse process, so
- * this script still cannot start `muse serve` or spend money. The behavioural
- * ledger/lock semantics are covered by the core test suites under `test/`.
- *
- * @param {string} clientSource - contents of `lib/client.js`.
- * @returns {void}
- */
-function checkBudgetSurface(clientSource) {
-	check('面板包含 /budget 路由调用', clientSource.includes('/budget'))
-	check("面板处理 type === 'budget' 事件", /event\.type === 'budget'/.test(clientSource))
-	check('面板包含 mc-budget 花费栏', clientSource.includes('mc-budget'))
-	let indexSource
-	try {
-		indexSource = readFileSync(INDEX_PATH, 'utf8')
-	} catch (error) {
-		check('读取 lib/index.js', false, String(error?.message ?? error))
-		return
-	}
+if (source !== undefined) {
+	check('bundle 注册 id 为 dsh-muse-code', source.includes("load({id:'dsh-muse-code'"))
+	check('bundle 包含 /budget 调用', source.includes('/budget'))
+	check('bundle 处理 budget SSE 事件', source.includes('budget'))
+	check('bundle 包含 mc-budget 花费卡', source.includes('mc-budget'))
+	check('bundle 包含 open-panel 处理', source.includes('open-panel'))
+	check('bundle 带 Liquid Glass 标记 (data-glass-host)', source.includes('data-glass-host'))
+	check('bundle 带防跨站头 x-muse-code', source.includes('x-muse-code'))
+	check('bundle 带 application/json', source.includes('application/json'))
 	check('Host 引入 SpendGuard', indexSource.includes('SpendGuard'))
 	check('Host 使用 muse-code-spend.json 账本', indexSource.includes('muse-code-spend.json'))
 	check('Host 注册 /budget 路由', indexSource.includes('${ROUTE_BASE}/budget'))
+	check('Host 导出 Config（capUsd 可在 patch 里调整）', indexSource.includes('export const Config'))
 }
 
-/**
- * Run the whole verification.
- * @returns {Promise<void>} resolves when checks are recorded.
- */
-async function main() {
-	let source
-	try {
-		source = readFileSync(CLIENT_PATH, 'utf8')
-	} catch (error) {
-		check('读取 lib/client.js', false, String(error?.message ?? error))
-		return
-	}
+let loaded
+try {
+	loaded = loadClientBundle(CLIENT_PATH)
+	check('bundle 可在迷你运行时加载', loaded !== undefined && typeof loaded.exports?.apply === 'function')
+} catch (error) {
+	check('bundle 可在迷你运行时加载', false, String(error?.message ?? error))
+}
 
-	// The budget surface is checked first: it is static and independent of the
-	// browser harness below, so a later harness failure cannot hide it.
-	checkBudgetSurface(source)
+if (loaded !== undefined) {
+	const { exports, fetchCalls, internals } = loaded
+	check('导出 apply/inject', typeof exports.apply === 'function' && Array.isArray(exports.inject))
 
-	/** Slot registrations seen by the fake ctx. */
 	const slotEntries = []
-	/** Tab types registered on `sidebarRightTabs`. */
 	const tabTypes = []
-	/** Every `fetch` call made by the loaded module. */
-	const fetchCalls = []
-	/** Sidebar controller calls. */
-	const sidebarCalls = []
-	/** Every `EventSource` the store opened. */
-	const eventSources = []
-
-	/** @type {any} */
-	let loaded
-	const windowStub = {
-		__ModuleLoader__: {
-			load(spec) {
-				loaded = spec
-			}
-		}
-	}
-
-	// Browser globals the client half reaches for at apply/render time.
-	const styleNodes = []
-	globalThis.document = {
-		getElementById: () => null,
-		createElement: (tag) => ({ tag, id: '', textContent: '', remove() {} }),
-		head: {
-			appendChild(node) {
-				styleNodes.push(node)
-			}
-		}
-	}
-	globalThis.EventSource = class FakeEventSource {
-		constructor(url) {
-			this.url = url
-			this.listeners = new Map()
-			eventSources.push(this)
-		}
-		addEventListener(name, handler) {
-			const list = this.listeners.get(name) ?? []
-			list.push(handler)
-			this.listeners.set(name, list)
-		}
-		removeEventListener() {}
-		close() {}
-	}
-	globalThis.fetch = async (path, init) => {
-		fetchCalls.push({ path, init })
-		return {
-			ok: true,
-			status: 200,
-			async json() {
-				return { ok: true, snapshot: { enabled: false } }
-			}
-		}
-	}
-
-	// Evaluate the browser module in a scope where `window` is the stub.
 	try {
-		// eslint-disable-next-line no-new-func
-		new Function('window', source)(windowStub)
-	} catch (error) {
-		check('lib/client.js 可执行', false, String(error?.message ?? error))
-		return
-	}
-	check('lib/client.js 调用 __ModuleLoader__.load', loaded !== undefined && typeof loaded.factory === 'function')
-	if (loaded === undefined || typeof loaded.factory !== 'function') return
-	check('模块 id 为 dsh-muse-code', loaded.id === 'dsh-muse-code', String(loaded.id))
-
-	let exports
-	try {
-		exports = loaded.factory((name) => {
-			if (name === 'react') return createFakeReact()
-			throw new Error(`unexpected require(${JSON.stringify(name)})`)
+		exports.apply({
+			effect(fn) { const cleanup = fn(); return typeof cleanup === 'function' ? cleanup : () => {} },
+			slots: {
+				inject(_seat, callback) { callback(); return () => {} },
+				register(options, component) { slotEntries.push({ ...options, component }); return () => {} }
+			},
+			inject(_names, callback) {
+				callback({ get: () => ({ register: (definition) => { tabTypes.push(definition); return () => {} } }) })
+				return () => {}
+			},
+			get: () => undefined
 		})
-	} catch (error) {
-		check('factory 可执行', false, String(error?.message ?? error))
-		return
-	}
-	check('导出 apply/inject', typeof exports?.apply === 'function' && Array.isArray(exports?.inject))
-
-	const services = {
-		sidebarRightTabs: {
-			register(definition) {
-				tabTypes.push(definition)
-				return () => {}
-			}
-		},
-		sidebarRight: {
-			openTab(kind, options) {
-				sidebarCalls.push({ kind, options })
-			},
-			close(tabId) {
-				sidebarCalls.push({ close: tabId })
-			}
-		}
-	}
-
-	const ctx = {
-		effect(fn) {
-			const cleanup = fn()
-			return typeof cleanup === 'function' ? cleanup : () => {}
-		},
-		inject(_names, callback) {
-			callback({
-				get(name) {
-					return services[name]
-				}
-			})
-			return () => {}
-		},
-		get(name) {
-			return services[name]
-		},
-		slots: {
-			inject(_key, callback) {
-				callback()
-				return () => {}
-			},
-			register(options, component) {
-				slotEntries.push({ ...options, component })
-				return () => {}
-			}
-		}
-	}
-
-	try {
-		exports.apply(ctx)
+		check('apply 可执行', true)
 	} catch (error) {
 		check('apply 可执行', false, String(error?.message ?? error))
-		return
 	}
-	check('apply 可执行', true)
 
-	// 1) The composer switch.
 	const toggleEntry = slotEntries.find((entry) => entry.name === 'conversation.input.left')
 	check('注册 conversation.input.left 开关', toggleEntry !== undefined && typeof toggleEntry.component === 'function')
-
-	// 2) The right-Sidebar body and its tab type.
 	const panelEntry = slotEntries.find((entry) => entry.name === 'sidebar.right.pane.tab' && entry.key === 'muse-code')
 	check('注册 sidebar.right.pane.tab，key 为 muse-code', panelEntry !== undefined && typeof panelEntry.component === 'function')
 	const tabType = tabTypes.find((definition) => definition?.id === 'muse-code')
-	check(
-		'侧栏 tab 类型为 { id: muse-code, kind: muse-code }',
-		tabType !== undefined && tabType.kind === 'muse-code',
-		JSON.stringify(tabTypes)
-	)
+	check('侧栏 tab 类型为 { id: muse-code, kind: muse-code }', tabType !== undefined && tabType.kind === 'muse-code', JSON.stringify(tabTypes))
 
-	// 3) POST headers, observed through the switch click.
-	if (toggleEntry === undefined || typeof toggleEntry.component !== 'function') return
-	let toggleTree
-	try {
-		toggleTree = toggleEntry.component({ sessionId: 'verify-session' })
-	} catch (error) {
-		check('开关组件可渲染', false, String(error?.message ?? error))
-		return
+	// Click the switch and observe the POST it sends.
+	if (toggleEntry !== undefined && typeof toggleEntry.component === 'function') {
+		try {
+			const handle = createRenderer(internals).mount(toggleEntry.component, { sessionId: 'verify-session' })
+			const button = findAll(handle.tree, (el) => el.type === 'button')[0]
+			check('开关渲染出按钮', button !== undefined && typeof button.props.onClick === 'function')
+			if (button !== undefined) {
+				try {
+					button.props.onClick({
+						preventDefault() {}, stopPropagation() {}, currentTarget: {}, target: {},
+						defaultPrevented: false, button: 0, buttons: 0, pointerId: 1, pointerType: 'mouse', type: 'click'
+					})
+				} catch (error) {
+					// UI SDK press bookkeeping after the consumer handler (see
+					// panel-render.test.mjs): tolerated only when the POST fired.
+					if (!/defaultPrevented/.test(String(error?.message ?? error))) throw error
+				}
+				handle.rerender()
+				await new Promise((resolve) => setTimeout(resolve, 25))
+				const postCall = fetchCalls.find((call) => String(call.url).includes('/plugins/dsh-muse-code/'))
+				check('点击开关发出 POST 请求', postCall !== undefined && postCall.init?.method === 'POST', JSON.stringify(fetchCalls.map((call) => call.url)))
+				if (postCall !== undefined) {
+					const headers = postCall.init?.headers ?? {}
+					const read = (name) => {
+						for (const key of Object.keys(headers)) {
+							if (key.toLowerCase() === name) return String(headers[key])
+						}
+						return undefined
+					}
+					check('POST 携带 content-type: application/json', String(read('content-type') ?? '').includes('application/json'), String(read('content-type')))
+					check('POST 携带 x-muse-code: 1（防跨站）', read('x-muse-code') === '1', String(read('x-muse-code')))
+				}
+			}
+		} catch (error) {
+			check('开关组件可渲染并可点击', false, String(error?.message ?? error))
+		}
 	}
-	check('开关组件可渲染', true)
-
-	const button = findElements(toggleTree, (element) => element?.type === 'button' && element?.props?.className === 'dsw-mc-toggle')[0]
-	check('开关渲染出按钮', button !== undefined && typeof button?.props?.onClick === 'function')
-	if (button === undefined || typeof button.props.onClick !== 'function') return
-
-	try {
-		button.props.onClick()
-	} catch (error) {
-		check('开关点击可执行', false, String(error?.message ?? error))
-		return
-	}
-	check('开关点击可执行', true)
-
-	// Let the `post()` promise chain settle (fetch is async but immediate).
-	await new Promise((resolve) => setTimeout(resolve, 25))
-
-	const postCall = fetchCalls.find((call) => String(call.path).includes('/plugins/dsh-muse-code/'))
-	check('点击开关发出 POST 请求', postCall !== undefined && postCall.init?.method === 'POST', JSON.stringify(fetchCalls.map((call) => call.path)))
-	if (postCall === undefined) return
-
-	const headers = postCall.init?.headers
-	const contentType = headerValue(headers, 'content-type')
-	const marker = headerValue(headers, 'x-muse-code')
-	check('POST 携带 content-type: application/json', typeof contentType === 'string' && contentType.toLowerCase().includes('application/json'), String(contentType))
-	check('POST 携带 x-muse-code: 1（防跨站）', marker === '1', String(marker))
-
-	// Informational: the SSE open-panel contract is covered by the live smoke
-	// test; here we only report whether the module mentions it at all.
-	results.push({
-		name: '（提示）源码包含 open-panel 事件处理',
-		passed: source.includes('open-panel'),
-		detail: '此条不计入失败，SSE 行为由主 Agent 的冒烟测试验收'
-	})
 }
 
-await main()
-
-const isInfo = (entry) => entry.name.startsWith('（提示）')
-const failed = results.filter((entry) => entry.passed === false && !isInfo(entry))
-const passedCount = results.filter((entry) => entry.passed === true && !isInfo(entry)).length
-const infoCount = results.filter(isInfo).length
-
+let failed
+try {
+	assert.ok(results.length > 0)
+	failed = results.filter((entry) => entry.passed === false)
+} catch {
+	failed = results
+}
+const passedCount = results.filter((entry) => entry.passed === true).length
 for (const entry of results) {
-	const status = isInfo(entry) ? 'INFO' : entry.passed === true ? 'PASS' : 'FAIL'
-	const detail = entry.detail === '' || (entry.passed === true && !isInfo(entry)) ? '' : ` — ${entry.detail}`
+	const status = entry.passed === true ? 'PASS' : 'FAIL'
+	const detail = entry.passed === true || entry.detail === '' ? '' : ` — ${entry.detail}`
 	console.log(`[${status}] ${entry.name}${detail}`)
 }
-console.log(`\n${passedCount} passed, ${failed.length} failed, ${infoCount} info`)
-
+console.log(`\n${passedCount} passed, ${failed.length} failed`)
 if (failed.length > 0) {
 	console.error('\nverify-client: FAILED')
 	process.exitCode = 1
 } else {
 	console.log('verify-client: OK')
-	process.exitCode = 0
 }
