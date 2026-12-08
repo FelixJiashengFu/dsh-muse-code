@@ -151,7 +151,8 @@ const CSS = `
 .mc-warn .mc-probe-meta { color: var(--dsw-alias-label-secondary, #888); font-variant-numeric: tabular-nums; }
 .mc-mode { position: relative; margin: 8px 10px 0; padding: 10px 12px; border-radius: 10px; overflow: hidden; flex: none; }
 .mc-mode-backdrop { position: absolute; inset: 0; background: linear-gradient(135deg, #0a84ff 0%, #5e5ce6 45%, #bf5af2 75%, #ff9f0a 115%); opacity: 0.28; }
-.mc-mode-inner { position: relative; display: flex; flex-direction: column; gap: 6px; }
+.mc-mode-inner { position: relative; display: flex; flex-direction: column; gap: 10px; }
+.mc-mode-hint { color: var(--dsw-alias-label-secondary, #888); font-size: 11px; overflow-wrap: anywhere; }
 .mc-mode .mc-mode-select { width: 100%; }
 .mc-budget { position: relative; margin: 8px 10px 0; border-radius: 12px; flex: none; }
 .mc-budget-backdrop { position: absolute; inset: 0; border-radius: 12px; overflow: hidden; }
@@ -450,7 +451,10 @@ function Toggle(props: any) {
 	const [busy, setBusy] = useState(false)
 	const [error, setError] = useState('')
 	const on = snapshot.enabled === true
-	const approvals = snapshot.approvals.length
+	// The badge counts everything waiting on the user, approvals and
+	// questions alike — the panel's pending strip treats them the same way.
+	const pending = snapshot.approvals.length + snapshot.questions.length
+	const locked = snapshot.budget !== null && snapshot.budget !== undefined && snapshot.budget.locked === true
 	const sessionId = props === undefined || props === null ? undefined : props.sessionId
 
 	useEffect(() => {
@@ -480,9 +484,11 @@ function Toggle(props: any) {
 		? '正在启动 Muse Code…'
 		: error !== ''
 			? `Muse Code 开关失败：${error}`
-			: on
-				? 'Muse Code 已开启：右侧边栏显示实时会话。点击关闭。'
-				: 'Muse Code 已关闭。点击开启，在右侧边栏使用 Muse Code。'
+			: locked
+				? '花费上限已锁定：Muse Code 已强制停止。打开右侧边栏面板提高上限或重置花费记录。'
+				: on
+					? 'Muse Code 已开启：右侧边栏显示实时会话。点击关闭。'
+					: 'Muse Code 已关闭。点击开启，在右侧边栏使用 Muse Code。'
 
 	return (
 		<span className="dsw-mc-toggle-wrap">
@@ -493,10 +499,12 @@ function Toggle(props: any) {
 				disabled={busy}
 				icon={busy ? <span className="dsw-mc-spinner" /> : <Glyph />}
 				iconPosition="start"
-				{...(on ? { material: 'tinted', className: 'bg-blue-600 text-white' } : {})}
+				{...(locked
+					? { material: 'tinted', className: 'bg-rose-600 text-white' }
+					: on ? { material: 'tinted', className: 'bg-blue-600 text-white' } : {})}
 				onClick={() => flip()}
 			>
-				Muse{approvals > 0 ? <span className="dsw-mc-badge">{String(approvals)}</span> : null}
+				Muse{pending > 0 ? <span className="dsw-mc-badge">{String(pending)}</span> : null}
 			</GlassButton>
 		</span>
 	)
@@ -841,23 +849,27 @@ function BudgetBar({ budget }: any) {
 
 	/**
 	 * Send one guard mutation and fold its reply into the shared store.
-	 * Returns the real promise for the glass controls.
+	 * Never rejects: the result object carries failure, so plain buttons
+	 * (presets, save) log no unhandled rejection while the slide-to-confirm
+	 * re-throws explicitly to spring its thumb back.
 	 * @param {string} action - the action being sent, for the busy label.
 	 * @param {object} payload - request body.
+	 * @returns {Promise<{ok: boolean, skipped?: boolean, error?: any}>} the outcome.
 	 */
-	const submit = (action: string, payload: any) => {
-		if (busy !== '') return Promise.resolve()
+	const submit = async (action: string, payload: any) => {
+		if (busy !== '') return { ok: true, skipped: true }
 		setBusy(action)
 		setError('')
-		return post(BASE + '/budget', payload)
-			.then((reply: any) => {
-				if (reply?.budget !== undefined) store.patch({ budget: reply.budget })
-			})
-			.catch((reason: any) => {
-				setError(reason instanceof Error ? reason.message : String(reason))
-				throw reason
-			})
-			.finally(() => setBusy(''))
+		try {
+			const reply: any = await post(BASE + '/budget', payload)
+			if (reply?.budget !== undefined) store.patch({ budget: reply.budget })
+			return { ok: true }
+		} catch (reason: any) {
+			setError(reason instanceof Error ? reason.message : String(reason))
+			return { ok: false, error: reason }
+		} finally {
+			setBusy('')
+		}
 	}
 
 	const applyCap = (value: number) => submit('set-cap', { action: 'set-cap', capUsd: value })
@@ -866,12 +878,15 @@ function BudgetBar({ budget }: any) {
 		const value = Number(draft)
 		if (!Number.isFinite(value) || value <= 0 || value > 100000) {
 			setError('上限必须是 0 到 100000 之间的数字')
-			return Promise.reject(new Error('invalid cap'))
+			return Promise.resolve({ ok: false })
 		}
 		return applyCap(value)
 	}
 
-	const sliderValue = Math.max(1, Math.min(100, Math.round(Number(draft) || cap || 10)))
+	// The slider's track grows past $100 when the cap itself does, so it never
+	// sits pinned at the end while the exact input says otherwise.
+	const sliderMax = Math.max(100, Math.ceil(cap) || 100)
+	const sliderValue = Math.max(1, Math.min(sliderMax, Math.round(Number(draft) || cap || 10)))
 
 	return (
 		<div className="mc-budget" data-tone={tone}>
@@ -894,6 +909,9 @@ function BudgetBar({ budget }: any) {
 				) : null}
 				{open ? (
 					<>
+						{budget.capSource === 'config' ? (
+							<div className="mc-hint">上限由插件配置 capUsd 固定：这里调整会在重启后被配置覆盖，请在 cordis.patch.yml 里改上限（删掉该行即恢复面板调整）。</div>
+						) : null}
 						<div className="mc-presets">
 							<span className="mc-hint">上限</span>
 							{CAP_PRESETS.map((preset) => (
@@ -916,7 +934,7 @@ function BudgetBar({ budget }: any) {
 									showValue={false}
 									color={sliderColor}
 									min={1}
-									max={100}
+									max={sliderMax}
 									step={1}
 									value={sliderValue}
 									onChange={(value: number) => setDraft(String(value))}
@@ -944,7 +962,7 @@ function BudgetBar({ budget }: any) {
 								successLabel="已重置"
 								errorLabel="重置失败，滑动重试"
 								fillClassName="bg-rose-600 text-white"
-								onConfirm={() => submit('reset', { action: 'reset', confirm: true })}
+								onConfirm={() => submit('reset', { action: 'reset', confirm: true }).then((result: any) => { if (!result.ok) throw result.error })}
 								onConfirmError={(reason: any) => setError(reason instanceof Error ? reason.message : String(reason))}
 							>
 								滑动重置花费记录
@@ -1013,15 +1031,20 @@ function SandboxNotice() {
 	const [probe, setProbe] = useState<any>(null)
 	const host = snapshot.host
 
-	const apply = (next: boolean) => {
+	// Never rejects (same contract as BudgetBar.submit): the slide-to-confirm
+	// re-throws explicitly, plain buttons just show the error text.
+	const apply = async (next: boolean) => {
 		setBusy(true)
 		setError('')
-		return post(BASE + '/options', { disableSandbox: next })
-			.catch((reason: any) => {
-				setError(reason instanceof Error ? reason.message : String(reason))
-				throw reason
-			})
-			.finally(() => setBusy(false))
+		try {
+			await post(BASE + '/options', { disableSandbox: next })
+			return { ok: true }
+		} catch (reason: any) {
+			setError(reason instanceof Error ? reason.message : String(reason))
+			return { ok: false, error: reason }
+		} finally {
+			setBusy(false)
+		}
 	}
 
 	const runProbe = () => {
@@ -1088,7 +1111,7 @@ function SandboxNotice() {
 				successLabel="已开启"
 				errorLabel="开启失败，滑动重试"
 				fillClassName="bg-rose-600 text-white"
-				onConfirm={() => apply(true)}
+				onConfirm={() => apply(true).then((result: any) => { if (!result.ok) throw result.error })}
 				onConfirmError={(reason: any) => setError(reason instanceof Error ? reason.message : String(reason))}
 			>
 				滑动开启无沙箱模式（危险）
@@ -1099,18 +1122,48 @@ function SandboxNotice() {
 }
 
 /**
- * The in-session approval-mode picker: the `/mode` route exists on the host
- * (user-only, panel POST) but the old panel never drew a control for it.
- * @param {object} props - `{ sessionId }`.
- * @returns {object|null} React element over a gradient the glass can bend.
+ * The session settings strip, over a gradient the glass can bend:
+ *  - 模型： priced catalog rows from the spend guard (`budget.models`);
+ *    switching restarts the Muse session (idle only), so the strip warns
+ *    that the in-panel history clears while the spend ledger survives.
+ *  - 审批模式： the live session's mode (`POST /mode`), only while a session
+ *    exists.
+ *  - 工作区： where the live (or next) Muse session works; opening Muse
+ *    from another DSH session's project switches it automatically.
+ * @returns {object|null} React element, or null when there is nothing to set.
  */
-function ModePicker({ sessionId }: any) {
+function SettingsStrip() {
 	const snapshot = useSnapshot()
 	const [error, setError] = useState('')
+	const budget = snapshot.budget
+	const models = Array.isArray(budget?.models) ? budget.models : []
+	const liveModel = snapshot.session?.modelId ?? null
+	const prefModel = snapshot.modelIdPref ?? null
 	const mode = snapshot.session?.approvalMode
-	if (snapshot.enabled !== true || mode === undefined || mode === null) return null
+	const running = snapshot.status === 'running'
+	const workspace = snapshot.session?.workspaceRoot ?? snapshot.workspacePref ?? null
 
-	const change = (value: string | null) => {
+	const hasMode = mode !== undefined && mode !== null
+	if (models.length === 0 && !hasMode) return null
+
+	const currentModel = liveModel ?? prefModel ?? models.find((model: any) => model.isDefault)?.modelId ?? models[0]?.modelId ?? ''
+	const modelOptions = models.map((model: any) => ({ value: model.modelId, label: String(model.modelId) }))
+	if (currentModel !== '' && !modelOptions.some((option: any) => option.value === currentModel)) {
+		modelOptions.push({ value: currentModel, label: `${currentModel}（当前）` })
+	}
+	const currentRow = models.find((model: any) => model.modelId === currentModel)
+
+	const changeModel = (value: string | null) => {
+		if (value === null || value === '' || value === currentModel) return
+		setError('')
+		post(BASE + '/model', { modelId: value })
+			.then((payload: any) => {
+				if (payload?.snapshot !== undefined) store.set({ ...store.get(), ...payload.snapshot })
+			})
+			.catch((reason: any) => setError(reason instanceof Error ? reason.message : String(reason)))
+	}
+
+	const changeMode = (value: string | null) => {
 		if (value === null || value === mode) return
 		setError('')
 		post(BASE + '/mode', { mode: value })
@@ -1121,13 +1174,30 @@ function ModePicker({ sessionId }: any) {
 		<div className="mc-mode">
 			<div className="mc-mode-backdrop" aria-hidden={true} />
 			<div className="mc-mode-inner">
-				<GlassSelect
-					label="审批模式"
-					className="mc-mode-select"
-					options={APPROVAL_MODES}
-					value={mode}
-					onValueChange={change}
-				/>
+				{models.length === 0 ? null : (
+					<GlassSelect
+						label="模型"
+						className="mc-mode-select"
+						options={modelOptions}
+						value={currentModel}
+						disabled={running}
+						onValueChange={changeModel}
+					/>
+				)}
+				{hasMode ? (
+					<GlassSelect
+						label="审批模式"
+						className="mc-mode-select"
+						options={APPROVAL_MODES}
+						value={mode}
+						onValueChange={changeMode}
+					/>
+				) : null}
+				<div className="mc-mode-hint">
+					{workspace === null ? null : `工作区：${workspace}`}
+					{currentRow === undefined ? null : ` 当前模型最坏单次预留 ${usd(currentRow.worstUsd)}`}
+					{models.length === 0 ? null : ' 切换模型会重启 Muse 会话（面板历史清空，花费账本保留）。'}
+				</div>
 				{error === '' ? null : <div className="mc-error">{error}</div>}
 			</div>
 		</div>
@@ -1224,6 +1294,7 @@ function Panel(props: any) {
 			<div className="mc-root">
 				{header}
 				<BudgetBar budget={budget} />
+				<SettingsStrip />
 				<div className="mc-off">
 					<div>{locked ? '花费上限已锁定，Muse Code 已强制停止。' : needsRestart ? 'Muse 会话已结束，可以重新开始同一个实时会话。' : 'Muse Code 开关是关闭的。'}</div>
 					<div>{locked ? '先在上方提高上限或重置花费记录，再打开输入框左侧的「Muse」开关。' : needsRestart ? '点击下面按钮重新启动，工作区与花费账本保持不变。' : '打开输入框左侧的「Muse」开关，这个面板就会接入同一个实时会话。'}</div>
@@ -1253,7 +1324,7 @@ function Panel(props: any) {
 		<div className="mc-root">
 			{header}
 			<BudgetBar budget={budget} />
-			<ModePicker sessionId={props.sessionId} />
+			<SettingsStrip />
 			<SandboxNotice />
 			{pending > 0 ? (
 				<div className="mc-attention">
@@ -1401,4 +1472,4 @@ export const inject = ['slots']
  * the real components through the shared store instead of re-implementing
  * them. Not used by the host.
  */
-export const __test = { store, Toggle, Panel, ApprovalCard, QuestionCard, BudgetBar, SandboxNotice }
+export const __test = { store, Toggle, Panel, ApprovalCard, QuestionCard, BudgetBar, SandboxNotice, SettingsStrip }

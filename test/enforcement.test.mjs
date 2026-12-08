@@ -289,7 +289,8 @@ class InProcessMuseHost {
 				this.reply(frame, {
 					session: {
 						sessionId: this.sessionId,
-						modelId: this.modelId,
+						// Echo the requested model, like the real host.
+						modelId: frame.params?.modelId ?? this.modelId,
 						providerId: 'meta',
 						status: 'idle',
 						workspaceRoot: frame.params?.workspaceRoot ?? process.cwd(),
@@ -569,4 +570,99 @@ test('真实子进程：fake muse serve 全程走 stdio 也能正常启动与关
 	await controller.stop()
 	await waitFor(() => children[0].exitCode !== null, 5_000, '子进程应退出')
 	assert.equal(controller.status, 'off')
+})
+
+/**
+ * Wire a controller whose spawn factory returns a fresh fake host per launch
+ * (restart tests need a second child after the first one leaves).
+ * @param {object} env - fixture.
+ * @returns {{controller: MuseController, hosts: InProcessMuseHost[], specs: object[]}} the wiring.
+ */
+function wireRestartable(env) {
+	const hosts = []
+	const specs = []
+	const controller = new MuseController({
+		spawn: (spec) => {
+			specs.push(spec)
+			const host = new InProcessMuseHost({ costUsd: 0.01 })
+			hosts.push(host)
+			return host
+		},
+		logger,
+		resolveWorkspace: () => env.root,
+		emit: env.emit,
+		budget: env.budget,
+		launch: { argv: [process.execPath, FAKE_SCRIPT] }
+	})
+	return { controller, hosts, specs }
+}
+
+test('restart({modelId})：闲时以新模型重启会话，旧子进程退出', { timeout: 30_000 }, async (t) => {
+	const env = fixture(t)
+	const { controller, hosts, specs } = wireRestartable(env)
+	t.after(async () => { try { await controller.stop() } catch { /* ignore */ } })
+
+	await controller.start()
+	assert.equal(controller.session.modelId, 'muse-spark-1.3-contributor')
+	assert.equal(specs.length, 1)
+
+	const restarted = await controller.restart({ modelId: 'muse-wonder-1.0' })
+	assert.equal(restarted.session.modelId, 'muse-wonder-1.0', '新会话用上请求的模型')
+	assert.equal(controller.modelId, 'muse-wonder-1.0')
+	assert.equal(controller.snapshot().modelIdPref, 'muse-wonder-1.0')
+	assert.equal(specs.length, 2, '重启应再 spawn 一个子进程')
+	assert.ok(hosts[0].methods.includes('session/leave'), '旧会话应优雅 leave')
+	assert.notEqual(hosts[0].exitCode, null, '旧子进程应已退出')
+	assert.equal(controller.status, 'idle')
+
+	// 清空偏好：'' 表示回 Muse 默认（假主机回落自己的默认模型）。
+	const cleared = await controller.restart({ modelId: '' })
+	assert.equal(cleared.session.modelId, 'muse-spark-1.3-contributor')
+	assert.equal(controller.snapshot().modelIdPref, null)
+})
+
+test('restart()：运行中或有待办时拒绝，且不影响活着的会话', { timeout: 30_000 }, async (t) => {
+	const env = fixture(t)
+	const { controller, hosts, specs } = wireRestartable(env)
+	t.after(async () => { try { await controller.stop() } catch { /* ignore */ } })
+
+	await controller.start()
+	controller.status = 'running'
+	await assert.rejects(() => controller.restart({ modelId: 'muse-wonder-1.0' }), /正在运行回合/)
+	assert.equal(specs.length, 1, '拒绝时不得重启')
+	assert.ok(controller.session !== undefined, '会话应完好')
+	controller.status = 'idle'
+
+	controller.approvals.set('a1', { approvalId: 'a1' })
+	await assert.rejects(() => controller.restart({ workspace: env.root + '-other' }), /待审批/)
+	assert.equal(specs.length, 1, '待办未清时不得重启')
+	assert.ok(controller.session !== undefined, '会话应完好')
+	controller.approvals.clear()
+})
+
+test('restart({workspace})：在新工作区另起会话，spawn cwd 随之改变', { timeout: 30_000 }, async (t) => {
+	const env = fixture(t)
+	const { controller, hosts, specs } = wireRestartable(env)
+	t.after(async () => { try { await controller.stop() } catch { /* ignore */ } })
+
+	await controller.start()
+	assert.equal(controller.session.workspaceRoot, env.root)
+	const other = env.root + '-other'
+	const restarted = await controller.restart({ workspace: other })
+	assert.equal(restarted.session.workspaceRoot, other)
+	assert.equal(specs[1].cwd, other, '新子进程在新工作区启动')
+	assert.equal(controller.snapshot().workspacePref, other)
+	assert.equal(hosts.length, 2)
+})
+
+test('interrupt()：空闲时友好返回而不发 turn/interrupt', { timeout: 30_000 }, async (t) => {
+	const env = fixture(t)
+	const { controller, hosts } = wireRestartable(env)
+	t.after(async () => { try { await controller.stop() } catch { /* ignore */ } })
+
+	await controller.start()
+	const ack = await controller.interrupt()
+	assert.equal(ack.interrupted, false)
+	assert.match(String(ack.note), /没有运行中/)
+	assert.equal(hosts[0].methods.includes('turn/interrupt'), false, '空闲不得发出打断命令')
 })

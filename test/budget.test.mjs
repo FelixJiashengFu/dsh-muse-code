@@ -471,6 +471,69 @@ test('forceCapUsd：插件配置里的上限压过账本旧值，面板调整后
 	assert.equal(invalid.capUsd, 50)
 })
 
+test('forceCapUsd 抬高上限时一并解除启动时的锁定，损坏账本除外', (t) => {
+	const env = fixture(t)
+	const first = env.guard('unlock')
+	first.recordUsage({ sessionId: 'ses_u', cumulative: { cost: { usd: 9.9 } } })
+	first.lock('safety-margin')
+	assert.equal(first.locked, true)
+
+	// Same ledger，这次启动带更高的配置上限：spent 9.9 <= 25，锁定解除。
+	const raised = new SpendGuard({
+		catalogDir: env.catalogDir,
+		stateFile: join(env.root, 'unlock.json'),
+		forceCapUsd: 25
+	})
+	assert.equal(raised.locked, false, '配置上限已覆盖已花费时不应继续锁定')
+	assert.equal(raised.snapshot().lockedCode, null)
+	assert.equal(raised.capUsd, 25)
+
+	// 已花费超过配置上限时仍保持解锁？不：构造只看 spent<=cap，超过则保持锁定基线由预检处理。
+	// 这里验证 spent > cap 的配置不会误解锁：先花 9.9 再用更低的配置上限启动。
+	const lowered = new SpendGuard({
+		catalogDir: env.catalogDir,
+		stateFile: join(env.root, 'unlock.json'),
+		forceCapUsd: 5
+	})
+	// lowered 构造时账本（已被 raised 写回 cap=25、未锁定）读入为未锁定；
+	// forceCap=5 后 spent(9.9) > cap，但构造期不锁——预检会在首个回合前锁住。
+	assert.equal(lowered.capUsd, 5)
+	assert.equal(lowered.locked, false, '构造期不主动锁定，锁定由 evaluate/预检负责')
+
+	// 损坏账本：forceCap 也不能解锁，必须显式 reset。
+	const broken = join(env.root, 'broken-unlock.json')
+	writeFileSync(broken, '{bad json', 'utf8')
+	const corrupt = new SpendGuard({
+		catalogDir: env.catalogDir,
+		stateFile: broken,
+		forceCapUsd: 100
+	})
+	assert.equal(corrupt.locked, true, 'ledger-corrupt 只有 reset 能解')
+	assert.equal(corrupt.snapshot().lockedCode, 'ledger-corrupt')
+})
+
+test('snapshot.models：带价格目录行按最坏成本从低到高排列，无价格模型不入列', (t) => {
+	const env = fixture(t)
+	const guard = env.guard('models')
+	const models = guard.snapshot().models
+	assert.equal(models.length, 5, '6 行目录里 muse-image-1.0 无价格，不入列')
+	assert.deepEqual(new Set(models.map((m) => m.modelId)), new Set([
+		'muse-spark-1.3-contributor',
+		'muse-spark-1.2-contributor',
+		'muse-spark-1.2',
+		'muse-spark-1.3',
+		'muse-wonder-1.0'
+	]))
+	for (let i = 1; i < models.length; i += 1) {
+		assert.ok(models[i].worstUsd >= models[i - 1].worstUsd, '按最坏成本非降序排列')
+	}
+	near(models[0].worstUsd, 0.1264, 1e-9, '最便宜模型的预留')
+	near(models[models.length - 1].worstUsd, 6.592, 1e-4, '最贵模型的预留')
+	assert.equal(models.find((m) => m.modelId === 'muse-spark-1.3-contributor').isDefault, true, '目录默认模型标记')
+	assert.equal(models[0].inputUsd, 0.1)
+	assert.equal(models[0].outputUsd, 0.2)
+})
+
 test('nearRatio：快照携带阈值，status 在剩余低于阈值时为 near', (t) => {
 	const env = fixture(t)
 	const guard = env.guard('warn', { nearRatio: 0.5 })

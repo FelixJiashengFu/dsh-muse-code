@@ -136,7 +136,8 @@ function handle(frame) {
 			reply(frame.id, {
 				session: {
 					sessionId: SESSION_ID,
-					modelId: MODEL_ID,
+					// Echo the requested model, like the real host.
+					modelId: frame.params?.modelId ?? MODEL_ID,
 					providerId: 'meta',
 					status: 'idle',
 					workspaceRoot,

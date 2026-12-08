@@ -127,6 +127,13 @@ HTTP 侧：`GET /budget` 只读，`POST /budget` 接受 `{ action: 'set-cap', ca
 - 花费是按**模型目录价格估算**的；Muse 服务端实际计费若与目录不同，估算会偏保守或偏松。服务端上报 `cost.usd` 时会一并记录（取三者最大），但不保证等于真实账单。
 - 上限累计在**本机账本**里，不是 Muse 账户余额：换机器或删除账本后从零开始。
 
+## 模型选择
+
+面板「会话设置」区的模型选择器列出模型目录里**有价格**的模型（`budget.models`，按最坏单次成本从低到高），并显示当前模型的最坏单次预留。
+切换模型走 `POST /model`（**仅用户**，与改上限同级的人工入口）：偏好持久化在状态文件 `~/.dsh/muse-code.json` 的 `modelId`；
+会话活着且空闲时立即以新模型重启会话（面板历史清空、账本保留），运行中或有待办时拒绝。选空即恢复 Muse 自身默认模型。
+实际差别主要是钱：以本机目录计，默认的贵模型最坏单次预留可达 $6.592，而 contributor 级别只有 $0.1264——在 $10 上限下后者能跑多得多。
+
 ## 沙箱限制（本机实测）
 
 `muse serve` 在本机 `initialize` 始终返回 `sandboxAvailability: "unavailable"`，因此 **Muse 的 shell 工具会直接失败**：
@@ -178,6 +185,7 @@ muse sandbox windows setup
 | POST | `/approval` | `{ approvalId, choiceId, requirementId, feedback? }`（用户） |
 | POST | `/answer` | `{ userInputId, answers }`（用户，一次回答全部问题） |
 | POST | `/mode` | `{ mode }` 会话内审批模式（面板的模式选择器） |
+| POST | `/model` | `{ modelId }` 选择下次会话的模型（面板模型选择器；空字符串恢复 Muse 默认）**仅用户** |
 | POST | `/options` | `{ disableSandbox }` **仅用户**（无工具对应） |
 | GET | `/budget` | 花费护栏快照 `{ ok, budget }`（只读） |
 | POST | `/budget` | `{ action: 'set-cap', capUsd }` 或 `{ action: 'reset', confirm: true }` **仅用户** |
@@ -200,9 +208,11 @@ SSE 事件（`data: {"type": ...}`）：
 
 1. **不续接旧会话**：插件重载或 DSH 重启后，开关恢复为开时会**新建**一个 Muse 会话，而不是 `session/resume`；
    面板里的历史因此清空。Muse 自己的会话日志仍在磁盘上（`museHome`，默认 `~/.local/share/muse`），
-   可以用 `muse resume` 在 DSH 之外找回。
-2. **一个 Muse 会话被所有 DSH 会话共享**：工作区在第一次打开时固定，其它 DSH 会话拿到的仍是同一个会话、同一个工作区；
-   要换工作区只能关闭再在目标会话里打开（会开始新会话，旧 transcript 不保留）。
+   可以用 `muse resume` 在 DSH 之外找回。实测 `session/resume` 存在但被 `experimentalApi` 能力锁住、回放语义未验证，
+   插件有意只用稳定面，不赌实验 API。
+2. **一个 Muse 会话被所有 DSH 会话共享**：但工作区跟随**打开方**——在另一个 DSH 会话里开开关（或点它的「重新启动」）时，
+   若 Muse 空闲且没有待办，会以该会话的项目目录重启会话；运行中或有待审批/待回答时拒绝切换并提示。
+   切换会开始新会话，旧 transcript 不保留。工作区当前值显示在面板「会话设置」区。
 3. **Windows 上 serve 沙箱不可用**：Muse 的 shell 工具会失败，除非用户开启无沙箱模式（等于放弃逐条审批）。
 4. **无沙箱模式没有审批**：`--disable-sandbox` 下 Muse 不会发出 `approval/requested`，命令直接执行；
    插件仍把开关限制在面板里，但这是用户显式承担的风险。
@@ -241,9 +251,9 @@ npm run build # src/client.tsx + vendor/liquid-glass -> lib/client.js（已提�
 
 | 脚本 | 覆盖 | 断言数 |
 | --- | --- | --- |
-| `test/verify-client.mjs` | 用 stub 的 `window.__ModuleLoader__` 与假 Client ctx 加载构建后的 `lib/client.js`：注册 id、输入框开关、右侧栏 tab 注册与 tab 类型 `{ id: 'muse-code', kind: 'muse-code' }`、开关点击确实发出带 `content-type: application/json` + `x-muse-code: 1` 的 POST、Liquid Glass 标记、面板花费面、Host 接入 `SpendGuard`／账本／`/budget`／`Config` | 22 |
-| `test/panel-render.test.mjs` | 用 mini hook runtime 真实渲染构建 bundle 里的 `Panel`／`Toggle`／`ApprovalCard`／`QuestionCard`／`BudgetBar`／`SandboxNotice` 与其 Liquid Glass 控件：注册、沙箱三段状态、锁定花费卡（预设档位与玻璃滑杆调上限、滑动重置在场）、审批备注只在 `acceptsFeedback` 时提交、多问题一次性 `/answer`、各类 item 渲染与 `reminderChild` 过滤、开关徽标与 `aria-pressed`、审批模式选择器 | 12 |
-| `test/budget.test.mjs` + `test/enforcement.test.mjs` + `test/msp-launch.test.mjs` | `SpendGuard` 计价与预留、配置上限压过账本（`forceCapUsd`/`capSource`/`nearRatio`）、锁定／解锁、超限后拒绝发起调用、Windows/macOS/Linux 启动解析 | node:test |
+| `test/verify-client.mjs` | 用 stub 的 `window.__ModuleLoader__` 与假 Client ctx 加载构建后的 `lib/client.js`：注册 id、输入框开关、右侧栏 tab 注册与 tab 类型 `{ id: 'muse-code', kind: 'muse-code' }`、开关点击确实发出带 `content-type: application/json` + `x-muse-code: 1` 的 POST、Liquid Glass 标记、面板花费面、Host 接入 `SpendGuard`／账本／`/budget`／`/model`／`Config` | 23 |
+| `test/panel-render.test.mjs` | 用 mini hook runtime 真实渲染构建 bundle 里的 `Panel`／`Toggle`／`ApprovalCard`／`QuestionCard`／`BudgetBar`／`SandboxNotice` 与其 Liquid Glass 控件：注册、沙箱三段状态、锁定花费卡（预设档位与玻璃滑杆调上限、滑动重置在场、配置固定的提示）、审批备注只在 `acceptsFeedback` 时提交、多问题一次性 `/answer`、各类 item 渲染与 `reminderChild` 过滤、开关徽标数含提问、审批模式与模型选择器 | 14 |
+| `test/budget.test.mjs` + `test/enforcement.test.mjs` + `test/msp-launch.test.mjs` | `SpendGuard` 计价与预留、配置上限压过账本且抬高即解锁（`forceCapUsd`/`capSource`/`nearRatio`/`models`）、锁定／解锁、超限后拒绝发起调用、换模型/换工作区重启与拒绝条件、空闲打断、Windows/macOS/Linux 启动解析 | node:test |
 
 ```bash
 npm test

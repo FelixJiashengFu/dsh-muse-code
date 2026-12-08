@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Muse Code",
-    "description": "Open Meta's Muse Code in the right sidebar from a composer switch: the same live session streams into the panel and can be driven from chat tools. The panel uses a Liquid Glass UI. The hard spending cap defaults to $10 and can be adjusted anytime in the panel (presets, slider, exact input) or via the plugin capUsd config; it stops automatically when reached and unlocks from the panel."
+    "description": "Open Meta's Muse Code in the right sidebar from a composer switch: the same live session streams into the panel and can be driven from chat tools. The panel uses a Liquid Glass UI. The hard spending cap defaults to $10 and can be adjusted anytime in the panel (presets, slider, exact input) or via the plugin capUsd config; it stops automatically when reached and unlocks from the panel. Model, approval mode and workspace switch from the panel too."
   }
 }

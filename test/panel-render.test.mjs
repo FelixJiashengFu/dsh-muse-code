@@ -357,7 +357,9 @@ await check('transcript-item-kinds', () => {
 await check('toggle-badge-and-state', () => {
 	seed({
 		status: 'running',
-		approvals: [{ approvalId: 'a1', choices: [], toolName: 'shell' }, { approvalId: 'a2', choices: [], toolName: 'shell' }]
+		// 待办徽标数审批+提问两者（1+1=2），不只是审批。
+		approvals: [{ approvalId: 'a1', choices: [], toolName: 'shell' }],
+		questions: [{ userInputId: 'u1', questions: [] }]
 	})
 	const handle = mount(Toggle, { sessionId: 'session-1' })
 	const button = findAll(handle.tree, (el) => el.type === 'button')[0]
@@ -379,6 +381,36 @@ await check('mode-picker-present', () => {
 	const values = (select.props.options ?? []).map((option) => option.value)
 	assert.equal(Array.from(values).join(','), 'onRequest,promptUnmatched,allowAll,denyUnmatched')
 	assert.equal(typeof select.props.onValueChange, 'function', 'mode change posts to /mode')
+})
+
+// ── 9b. session settings strip: model picker + workspace ────────────────────
+await check('settings-strip-model-picker', () => {
+	seed({
+		budget: {
+			capUsd: 10, spentUsd: 0, remainingUsd: 10, reservedUsd: 6.592, availableUsd: 3.408,
+			locked: false, status: 'ok', calls: 0, capSource: 'panel',
+			models: [
+				{ modelId: 'muse-spark-1.3-contributor', label: 'Spark Contributor', inputUsd: 0.1, outputUsd: 0.2, worstUsd: 0.1264, isDefault: true },
+				{ modelId: 'muse-wonder-1.0', label: 'Wonder', inputUsd: 4, outputUsd: 20, worstUsd: 6.592, isDefault: false }
+			]
+		}
+	})
+	const handle = mount(Panel, { sessionId: 'session-1' })
+	const text = textOf(handle.tree)
+	assert.ok(text.includes('K:\\\\Redshift') || text.includes('Redshift'), 'workspace shown in settings strip')
+	assert.ok(text.includes('最坏单次预留'), 'current model reserve hint shown')
+	const select = findAll(handle.tree, (el) => el.type === 'component' && el.props.label === '模型')[0]
+	assert.ok(select, 'GlassSelect model picker rendered')
+	assert.equal(select.props.value, 'muse-wonder-1.0', 'shows the live session model, not the catalog default')
+	const values = (select.props.options ?? []).map((option) => option.value)
+	assert.ok(values.includes('muse-spark-1.3-contributor') && values.includes('muse-wonder-1.0'), 'catalog models offered')
+	assert.equal(typeof select.props.onValueChange, 'function', 'model change posts to /model')
+})
+
+await check('budget-config-fixed-hint', () => {
+	const handle = mount(BudgetBar, { budget: { ...lockedBudget, capSource: 'config' } })
+	const text = textOf(handle.tree)
+	assert.ok(text.includes('cordis.patch.yml 里改上限'), 'config-fixed cap explains itself in the panel')
 })
 
 // ── 10. nothing leaked (the store must have opened its EventSource) ─────────
