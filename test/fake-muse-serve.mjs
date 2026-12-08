@@ -164,6 +164,20 @@ function handle(frame) {
 		case 'turn/start':
 			runTurn(frame)
 			return
+		case 'session/setApprovalMode': {
+			const wanted = frame.params?.mode
+			reply(frame.id, {
+				commandId: frame.params?.commandId,
+				status: 'accepted',
+				applyOutcome: 'completed',
+				effectiveMode: { mode: wanted, source: 'approvalReconfigure', lastCommandId: frame.params?.commandId ?? null }
+			})
+			notify('session/approvalModeChanged', {
+				sessionId: SESSION_ID, mode: wanted, commandId: frame.params?.commandId,
+				source: 'approvalReconfigure', clientName: 'dsh_muse_code'
+			})
+			return
+		}
 		case 'turn/interrupt':
 			reply(frame.id, {
 				commandId: frame.params?.commandId,

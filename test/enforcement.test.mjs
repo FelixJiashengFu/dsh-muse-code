@@ -370,6 +370,20 @@ class InProcessMuseHost {
 				this.notify('session/reasoningEffortChanged', { sessionId: this.sessionId, reasoningEffort: tier, source: 'user' })
 				return
 			}
+			case 'session/setApprovalMode': {
+				const wanted = frame.params?.mode
+				this.reply(frame, {
+					commandId: frame.params?.commandId,
+					status: 'accepted',
+					applyOutcome: 'completed',
+					effectiveMode: { mode: wanted, source: 'approvalReconfigure', lastCommandId: frame.params?.commandId ?? null }
+				})
+				this.notify('session/approvalModeChanged', {
+					sessionId: this.sessionId, mode: wanted, commandId: frame.params?.commandId,
+					source: 'approvalReconfigure', clientName: 'dsh_muse_code'
+				})
+				return
+			}
 			case 'turn/interrupt':
 				this.reply(frame, {
 					commandId: frame.params?.commandId,
@@ -751,4 +765,26 @@ test('setReasoningEffort：偏好在启动后自动应用，活会话可改，�
 
 	await assert.rejects(() => controller.setReasoningEffort('ludicrous'), /未知的推理档位/)
 	assert.equal(controller.snapshot().effort, 'max', '非法档位不得改状态')
+})
+
+test('setApprovalMode：ack 与通知都折叠进快照，面板选中态随之更新', { timeout: 30_000 }, async (t) => {
+	const env = fixture(t)
+	const { controller, hosts, specs } = wireRestartable(env)
+	t.after(async () => { try { await controller.stop() } catch { /* ignore */ } })
+
+	await controller.start()
+	assert.equal(controller.snapshot().session.approvalMode, 'onRequest')
+
+	const ack = await controller.setApprovalMode('allowAll')
+	assert.equal(ack.effectiveMode.mode, 'allowAll')
+	assert.equal(controller.snapshot().session.approvalMode, 'allowAll', 'ack 的 effectiveMode 应立即折叠（此前按钮点了不变的根因）')
+	assert.equal(specs.length, 1, '切模式不得重启')
+
+	// 另一客户端改模式 → 通知同样折叠。
+	hosts[0].notify('session/approvalModeChanged', {
+		sessionId: 'ses_fake', mode: 'denyUnmatched', commandId: 'cmd-x',
+		source: 'approvalReconfigure', clientName: 'other-client'
+	})
+	await waitFor(() => controller.snapshot().session.approvalMode === 'denyUnmatched', 5_000, '通知应折叠进快照')
+	assert.equal(controller.session.approvalMode.lastCommandId, 'cmd-x')
 })
