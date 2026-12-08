@@ -79,7 +79,9 @@ const CSS = `
 .mc-dot[data-status="idle"] { background: #4f7cff; }
 .mc-dot[data-status="error"] { background: #e5484d; }
 .mc-dot[data-status="starting"] { background: #d9a441; }
-.mc-head-title { font-weight: 600; }
+.mc-head > :not(.mc-head-sub) { flex: none; }
+.mc-head-title { font-weight: 600; white-space: nowrap; }
+.mc-mode-select svg { flex: none; }
 .mc-head-sub { color: var(--dsw-alias-label-secondary, #888); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mc-usage { margin-left: auto; color: var(--dsw-alias-label-tertiary, #999); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .mc-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 10px 12px 4px; display: flex; flex-direction: column; gap: 8px; }

@@ -1,6 +1,6 @@
 {
   "name": "dsh-muse-code",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Muse Code inside DeepSeek Harness: a composer switch that opens a live Muse Code panel in the right sidebar, with the same session readable and controllable from chat tools. Liquid Glass UI and a user-adjustable hard spending cap.",
   "type": "module",
   "main": "lib/index.js",

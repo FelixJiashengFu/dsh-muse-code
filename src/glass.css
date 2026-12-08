@@ -1,7 +1,12 @@
-/* Tailwind v4 utilities ONLY (no preflight: the host page owns its reset).
+/* Tailwind v4: theme + utilities ONLY (no preflight: the host page owns its
+ * reset). The theme import is REQUIRED — without it, every theme-derived
+ * utility (spacing like h-12/size-4, colors like bg-blue-600, font sizes)
+ * silently generates nothing and the glass components lose their sizing.
  * The build script scans the vendored Liquid Glass components and this
- * package's client source, so every utility class they use gets generated
- * into glass-utilities.css, which the client bundle embeds as text. */
+ * package's client source (@source paths are relative to this file), so
+ * every utility class they use lands in glass-utilities.css, which the
+ * client bundle embeds as text. */
+@import "tailwindcss/theme.css";
 @import "tailwindcss/utilities.css";
 
 @source "../vendor/liquid-glass";

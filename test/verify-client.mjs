@@ -59,6 +59,9 @@ if (source !== undefined) {
 	check('bundle 包含 mc-budget 花费卡', source.includes('mc-budget'))
 	check('bundle 包含 open-panel 处理', source.includes('open-panel'))
 	check('bundle 带 Liquid Glass 标记 (data-glass-host)', source.includes('data-glass-host'))
+	// Regression pin: utilities-only Tailwind import silently drops every
+	// theme-derived class (spacing/colors); glass.css must import theme.css.
+	check('bundle 含主题工具类 .size-4/.h-12/.bg-blue-600', source.includes('.size-4') && source.includes('.h-12') && source.includes('.bg-blue-600'))
 	check('bundle 带防跨站头 x-muse-code', source.includes('x-muse-code'))
 	check('bundle 带 application/json', source.includes('application/json'))
 	check('Host 引入 SpendGuard', indexSource.includes('SpendGuard'))
