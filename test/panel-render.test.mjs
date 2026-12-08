@@ -241,9 +241,10 @@ await check('budget-preset-and-slider-raise-cap', async () => {
 	assert.deepEqual(call.body, { action: 'set-cap', capUsd: 25 })
 
 	// Slider drags the draft; the exact input shows it; 保存上限 posts it.
-	const slider = findAll(handle.tree, (el) => el.type === 'component' && el.props.label === '花费上限（美元）' && typeof el.props.onChange === 'function')[0]
-	assert.ok(slider, 'RangeSlider present')
-	slider.props.onChange(42)
+	// (Native range input: the kit's canvas slider mis-measures in this host.)
+	const slider = findAll(handle.tree, (el) => el.type === 'input' && el.props.type === 'range')[0]
+	assert.ok(slider, 'native range slider present')
+	slider.props.onChange({ target: { value: '42' }, currentTarget: { value: '42' } })
 	handle.rerender()
 	const field = inputByLabel(handle, '花费上限（美元）')
 	assert.ok(field, 'exact cap input present')
@@ -371,20 +372,24 @@ await check('toggle-badge-and-state', () => {
 	assert.match(String(button.props.title), /已开启/)
 })
 
-// ── 9. approval-mode picker ─────────────────────────────────────────────────
-await check('mode-picker-present', () => {
+// ── 9. approval-mode picker (glass button group) ────────────────────────────
+await check('mode-picker-present', async () => {
 	seed()
 	const handle = mount(Panel, { sessionId: 'session-1' })
-	const select = findAll(handle.tree, (el) => el.type === 'component' && el.props.label === '审批模式')[0]
-	assert.ok(select, 'GlassSelect mode picker rendered')
-	assert.equal(select.props.value, 'onRequest', 'shows the live session mode')
-	const values = (select.props.options ?? []).map((option) => option.value)
-	assert.equal(Array.from(values).join(','), 'onRequest,promptUnmatched,allowAll,denyUnmatched')
-	assert.equal(typeof select.props.onValueChange, 'function', 'mode change posts to /mode')
+	const active = buttonByText(handle, '按需审批')
+	assert.ok(active, 'approval mode buttons rendered')
+	assert.equal(active.props['aria-pressed'], true, 'live session mode is pressed')
+	assert.ok(buttonByText(handle, '未匹配询问'), 'promptUnmatched option offered')
+	assert.ok(buttonByText(handle, '全部允许'), 'allowAll option offered')
+	assert.ok(buttonByText(handle, '未匹配拒绝'), 'denyUnmatched option offered')
+	await press(handle, buttonByText(handle, '未匹配询问'))
+	const call = calls[calls.length - 1]
+	assert.equal(call.url, '/plugins/dsh-muse-code/mode')
+	assert.deepEqual(call.body, { mode: 'promptUnmatched' })
 })
 
 // ── 9b. session settings strip: model picker + workspace ────────────────────
-await check('settings-strip-model-picker', () => {
+await check('settings-strip-model-picker', async () => {
 	seed({
 		budget: {
 			capUsd: 10, spentUsd: 0, remainingUsd: 10, reservedUsd: 6.592, availableUsd: 3.408,
@@ -399,12 +404,14 @@ await check('settings-strip-model-picker', () => {
 	const text = textOf(handle.tree)
 	assert.ok(text.includes('K:\\\\Redshift') || text.includes('Redshift'), 'workspace shown in settings strip')
 	assert.ok(text.includes('最坏单次预留'), 'current model reserve hint shown')
-	const select = findAll(handle.tree, (el) => el.type === 'component' && el.props.label === '模型')[0]
-	assert.ok(select, 'GlassSelect model picker rendered')
-	assert.equal(select.props.value, 'muse-wonder-1.0', 'shows the live session model, not the catalog default')
-	const values = (select.props.options ?? []).map((option) => option.value)
-	assert.ok(values.includes('muse-spark-1.3-contributor') && values.includes('muse-wonder-1.0'), 'catalog models offered')
-	assert.equal(typeof select.props.onValueChange, 'function', 'model change posts to /model')
+	const live = buttonByText(handle, 'muse-wonder-1.0')
+	assert.ok(live, 'model buttons rendered')
+	assert.equal(live.props['aria-pressed'], true, 'shows the live session model, not the catalog default')
+	assert.ok(buttonByText(handle, 'muse-spark-1.3-contributor'), 'catalog models offered')
+	await press(handle, buttonByText(handle, 'muse-spark-1.3-contributor'))
+	const call = calls[calls.length - 1]
+	assert.equal(call.url, '/plugins/dsh-muse-code/model')
+	assert.deepEqual(call.body, { modelId: 'muse-spark-1.3-contributor' })
 })
 
 await check('budget-config-fixed-hint', () => {

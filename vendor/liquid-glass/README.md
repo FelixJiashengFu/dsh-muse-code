@@ -14,9 +14,13 @@ they import (the `engine`, `glass-layer`, `dom-snapshot`, `glass-popup`,
 - `glass-badge.tsx` — GlassBadge
 - `glass-slide-to-confirm.tsx` — GlassSlideToConfirm
 - `glass-card.tsx` — GlassCard
-- `glass-select.tsx` — GlassSelect
-- `glass-input.tsx` — GlassInput
-- `controls/Switch.tsx`, `controls/RangeSlider.tsx`
+
+`glass-select.tsx`, `glass-input.tsx`, `glass-popup.tsx` and `controls/*` are
+also copied (they arrived with the dependency closure) but are **not imported**
+by the current client: their DOM-geometry measuring (popup anchoring, canvas
+track sizing) misrenders inside the DSH sidebar host, so the panel uses
+GlassButton groups, a native range input and plain inputs instead. They stay
+in the tree so re-enabling one needs no re-copy.
 
 Nothing in this directory is edited by hand — customise the kit only through
 its documented props, `className`s and the `--glass-tint` CSS variable, per
