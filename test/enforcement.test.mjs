@@ -173,12 +173,14 @@ class InProcessMuseHost {
 	 * @param {string} [options.sessionId] - session id.
 	 * @param {string} [options.turnId] - turn id.
 	 * @param {string} [options.modelId] - model id reported by the session.
+	 * @param {boolean} [options.rejectSetModel] - refuse session/setModel like an older host.
 	 */
-	constructor({ costUsd = 9.99, sessionId = 'ses_fake', turnId = 'turn_1', modelId = 'muse-spark-1.3-contributor' } = {}) {
+	constructor({ costUsd = 9.99, sessionId = 'ses_fake', turnId = 'turn_1', modelId = 'muse-spark-1.3-contributor', rejectSetModel = false } = {}) {
 		this.costUsd = costUsd
 		this.sessionId = sessionId
 		this.turnId = turnId
 		this.modelId = modelId
+		this.rejectSetModel = rejectSetModel
 		this.stdout = new PassThrough()
 		this.stderr = new PassThrough()
 		this.stdin = new PassThrough()
@@ -233,6 +235,17 @@ class InProcessMuseHost {
 	reply(frame, result) {
 		if (frame.id === undefined) return
 		this.send({ jsonrpc: '2.0', id: frame.id, result })
+	}
+
+	/**
+	 * Reply with a JSON-RPC error frame.
+	 * @param {object} frame - request frame.
+	 * @param {number} code - error code.
+	 * @param {string} message - error message.
+	 */
+	replyError(frame, code, message) {
+		if (frame.id === undefined) return
+		this.send({ jsonrpc: '2.0', id: frame.id, error: { code, message } })
 	}
 
 	/**
@@ -334,6 +347,27 @@ class InProcessMuseHost {
 						}
 					})
 				})
+				return
+			}
+			case 'session/setModel': {
+				if (this.rejectSetModel) {
+					this.replyError(frame, -32601, 'method not found')
+					return
+				}
+				const wanted = frame.params?.model?.modelId
+				if (typeof wanted === 'string' && wanted !== '') {
+					this.modelId = wanted
+					this.reply(frame, { commandId: frame.params?.commandId, status: 'accepted' })
+					this.notify('session/modelChanged', { sessionId: this.sessionId, modelId: wanted, providerId: null, source: 'user' })
+				} else {
+					this.replyError(frame, -32602, 'model.modelId required')
+				}
+				return
+			}
+			case 'session/setReasoningEffort': {
+				const tier = frame.params?.reasoningEffort
+				this.reply(frame, { commandId: frame.params?.commandId, status: 'accepted' })
+				this.notify('session/reasoningEffortChanged', { sessionId: this.sessionId, reasoningEffort: tier, source: 'user' })
 				return
 			}
 			case 'turn/interrupt':
@@ -578,16 +612,17 @@ test('真实子进程：fake muse serve 全程走 stdio 也能正常启动与关
  * @param {object} env - fixture.
  * @returns {{controller: MuseController, hosts: InProcessMuseHost[], specs: object[]}} the wiring.
  */
-function wireRestartable(env) {
+function wireRestartable(env, hostOptions = {}, controllerOptions = {}) {
 	const hosts = []
 	const specs = []
 	const controller = new MuseController({
 		spawn: (spec) => {
 			specs.push(spec)
-			const host = new InProcessMuseHost({ costUsd: 0.01 })
+			const host = new InProcessMuseHost({ costUsd: 0.01, ...hostOptions })
 			hosts.push(host)
 			return host
 		},
+		...controllerOptions,
 		logger,
 		resolveWorkspace: () => env.root,
 		emit: env.emit,
@@ -665,4 +700,55 @@ test('interrupt()：空闲时友好返回而不发 turn/interrupt', { timeout: 3
 	assert.equal(ack.interrupted, false)
 	assert.match(String(ack.note), /没有运行中/)
 	assert.equal(hosts[0].methods.includes('turn/interrupt'), false, '空闲不得发出打断命令')
+})
+
+test('setModel：活会话走 session/setModel 不重启，历史与子进程保留', { timeout: 30_000 }, async (t) => {
+	const env = fixture(t)
+	const { controller, hosts, specs } = wireRestartable(env)
+	t.after(async () => { try { await controller.stop() } catch { /* ignore */ } })
+
+	await controller.start()
+	await controller.prompt('hi')
+	await waitFor(() => controller.status === 'idle', 5_000, '回合应先结束')
+	const itemsBefore = controller.items.length
+
+	const snapshot = await controller.setModel('muse-wonder-1.0')
+	assert.equal(snapshot.session.modelId, 'muse-wonder-1.0', '活会话模型已切换')
+	assert.equal(snapshot.modelIdPref, 'muse-wonder-1.0')
+	assert.equal(specs.length, 1, 'setModel 不得重启子进程')
+	assert.ok(hosts[0].methods.includes('session/setModel'))
+	assert.equal(controller.items.length, itemsBefore, 'transcript 不因切换模型而清空')
+	// 预留按新模型重算（wonder 最坏 $6.592）。
+	assert.equal(env.budget.snapshot().reservedUsd, 6.591988)
+})
+
+test('setModel：老主机拒绝 setModel 时回退重启', { timeout: 30_000 }, async (t) => {
+	const env = fixture(t)
+	const { controller, hosts, specs } = wireRestartable(env, { rejectSetModel: true })
+	t.after(async () => { try { await controller.stop() } catch { /* ignore */ } })
+
+	await controller.start()
+	const snapshot = await controller.setModel('muse-wonder-1.0')
+	assert.equal(snapshot.session.modelId, 'muse-wonder-1.0')
+	assert.equal(specs.length, 2, '回退应重启子进程')
+	assert.equal(hosts.length, 2)
+	assert.ok(hosts[0].methods.includes('session/setModel'), '先尝试活切换')
+})
+
+test('setReasoningEffort：偏好在启动后自动应用，活会话可改，非法档位被拒', { timeout: 30_000 }, async (t) => {
+	const env = fixture(t)
+	const { controller, hosts } = wireRestartable(env, {}, { effort: 'low' })
+	t.after(async () => { try { await controller.stop() } catch { /* ignore */ } })
+
+	await controller.start()
+	assert.ok(hosts[0].methods.includes('session/setReasoningEffort'), '启动后应应用偏好档位')
+	assert.equal(controller.snapshot().effort, 'low')
+	assert.equal(controller.snapshot().session.reasoningEffort, 'low')
+
+	await controller.setReasoningEffort('max')
+	assert.equal(controller.snapshot().effort, 'max', '活会话改档位立即站在新档位')
+	assert.equal(controller.snapshot().effortPref, 'max')
+
+	await assert.rejects(() => controller.setReasoningEffort('ludicrous'), /未知的推理档位/)
+	assert.equal(controller.snapshot().effort, 'max', '非法档位不得改状态')
 })

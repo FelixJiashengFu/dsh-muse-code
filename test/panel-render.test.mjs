@@ -58,22 +58,29 @@ clientExports.apply({
 
 // ── interaction helpers ─────────────────────────────────────────────────────
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
-const fakeEvent = () => ({
-	preventDefault() {},
-	stopPropagation() {},
-	currentTarget: {},
-	target: {},
-	persist() {},
-	defaultPrevented: false,
-	button: 0,
-	buttons: 0,
-	pointerId: 1,
-	pointerType: 'mouse',
-	clientX: 0,
-	clientY: 0,
-	detail: 1,
-	type: 'click'
-})
+const fakeEvent = () => {
+	const event = {
+		preventDefault() {},
+		stopPropagation() {},
+		currentTarget: {},
+		target: {},
+		persist() {},
+		isDefaultPrevented: () => event.defaultPrevented,
+		defaultPrevented: false,
+		button: 0,
+		buttons: 0,
+		pointerId: 1,
+		pointerType: 'mouse',
+		clientX: 0,
+		clientY: 0,
+		detail: 1,
+		type: 'click',
+		// UI SDK's Button press handler reads syntheticEvent.nativeEvent first.
+		nativeEvent: null
+	}
+	event.nativeEvent = event
+	return event
+}
 
 /**
  * Button label text as a reader sees it: glass components render invisible
@@ -414,10 +421,65 @@ await check('settings-strip-model-picker', async () => {
 	assert.deepEqual(call.body, { modelId: 'muse-spark-1.3-contributor' })
 })
 
+// ── 9c. custom model entry (models the catalog does not know yet) ────────────
+await check('settings-strip-custom-model', async () => {
+	seed({
+		budget: {
+			capUsd: 10, spentUsd: 0, remainingUsd: 10, reservedUsd: 6.592, availableUsd: 3.408,
+			locked: false, status: 'ok', calls: 0, capSource: 'panel',
+			models: [
+				{ modelId: 'muse-ember-1.0', label: 'muse-ember-1.0', priced: false, inputUsd: null, outputUsd: null, worstUsd: 6.592, isDefault: false },
+				{ modelId: 'muse-wonder-1.0', label: 'Wonder', priced: true, inputUsd: 4, outputUsd: 20, worstUsd: 6.592, isDefault: false }
+			]
+		}
+	})
+	const handle = mount(Panel, { sessionId: 'session-1' })
+	assert.ok(buttonByText(handle, 'muse-ember-1.0'), 'unpriced catalog model (ember) is listed')
+	const field = inputByPlaceholder(handle, '自定义模型名，如 muse-ember-1.1')
+	assert.ok(field, 'custom model input present')
+	type(handle, field, 'muse-ember-1.1')
+	await press(handle, buttonByText(handle, '使用自定义'))
+	const call = calls[calls.length - 1]
+	assert.equal(call.url, '/plugins/dsh-muse-code/model')
+	assert.deepEqual(call.body, { modelId: 'muse-ember-1.1' })
+})
+
 await check('budget-config-fixed-hint', () => {
 	const handle = mount(BudgetBar, { budget: { ...lockedBudget, capSource: 'config' } })
 	const text = textOf(handle.tree)
 	assert.ok(text.includes('cordis.patch.yml 里改上限'), 'config-fixed cap explains itself in the panel')
+})
+
+// ── 9d. reasoning-effort tiers ──────────────────────────────────────────────
+await check('effort-tier-buttons', async () => {
+	seed({ effort: 'high' })
+	const handle = mount(Panel, { sessionId: 'session-1' })
+	const active = buttonByText(handle, '高')
+	assert.ok(active, 'effort tier buttons rendered')
+	assert.equal(active.props['aria-pressed'], true, 'standing effort tier is_highlighted')
+	for (const label of ['无', '极简', '低', '中', '超高', '最大', '拉满']) {
+		assert.ok(buttonByText(handle, label), 'tier offered: ' + label)
+	}
+	await press(handle, buttonByText(handle, '拉满'))
+	const call = calls[calls.length - 1]
+	assert.equal(call.url, '/plugins/dsh-muse-code/effort')
+	assert.deepEqual(call.body, { effort: 'ultra' })
+})
+
+// ── 9e. API key block ───────────────────────────────────────────────────────
+await check('api-key-block', async () => {
+	seed()
+	const handle = mount(Panel, { sessionId: 'session-1' })
+	const text = textOf(handle.tree)
+	assert.ok(text.includes('Meta API 密钥'), 'api key section labelled')
+	const field = inputByPlaceholder(handle, '粘贴 Meta API 密钥')
+	assert.ok(field, 'key password field present')
+	assert.equal(field.props.type, 'password', 'key field is a password input')
+	type(handle, field, 'META-KEY-TEST-1234')
+	await press(handle, buttonByText(handle, '保存密钥'))
+	const call = calls[calls.length - 1]
+	assert.equal(call.url, '/plugins/dsh-muse-code/auth')
+	assert.deepEqual(call.body, { action: 'set', apiKey: 'META-KEY-TEST-1234' })
 })
 
 // ── 10. nothing leaked (the store must have opened its EventSource) ─────────

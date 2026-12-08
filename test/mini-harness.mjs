@@ -75,12 +75,24 @@ export function createMiniReact() {
 			if (instance.slots[key] === undefined) instance.slots[key] = { current: initial ?? null }
 			return instance.slots[key]
 		},
-		useEffect(fn) {
+		useEffect(fn, deps) {
 			const { instance, key } = hookSlot('effect')
-			if (instance.slots[key] !== undefined) return
-			instance.slots[key] = true
+			const prev = instance.slots[key]
+			// React semantics: re-run when deps change (running the previous
+			// cleanup first). UI SDK components sync their latest callbacks
+			// into their controllers from effects, so a run-once effect would
+			// freeze the first render's handlers forever.
+			const changed = prev === undefined
+				|| deps === undefined
+				|| prev.deps === undefined
+				|| deps.length !== prev.deps.length
+				|| deps.some((dep, index) => !Object.is(dep, prev.deps[index]))
+			if (!changed) return
+			if (prev !== undefined && typeof prev.cleanup === 'function') {
+				try { prev.cleanup() } catch { /* already gone */ }
+			}
 			const cleanup = runEffect(fn)
-			if (cleanup !== undefined) instance.cleanups.push(cleanup)
+			instance.slots[key] = { deps: deps === undefined ? undefined : [...deps], cleanup }
 		},
 		useLayoutEffect(fn) { react.useEffect(fn) },
 		useInsertionEffect() {},

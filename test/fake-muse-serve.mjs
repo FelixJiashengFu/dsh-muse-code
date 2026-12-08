@@ -147,6 +147,20 @@ function handle(frame) {
 				viewCursor: 'c1'
 			})
 			return
+		case 'session/setModel': {
+			const wanted = frame.params?.model?.modelId
+			if (typeof wanted === 'string' && wanted !== '') {
+				reply(frame.id, { commandId: frame.params?.commandId, status: 'accepted' })
+				notify('session/modelChanged', { sessionId: SESSION_ID, modelId: wanted, providerId: null, source: 'user' })
+			} else {
+				send({ jsonrpc: '2.0', id: frame.id, error: { code: -32602, message: 'model.modelId required' } })
+			}
+			return
+		}
+		case 'session/setReasoningEffort':
+			reply(frame.id, { commandId: frame.params?.commandId, status: 'accepted' })
+			notify('session/reasoningEffortChanged', { sessionId: SESSION_ID, reasoningEffort: frame.params?.reasoningEffort, source: 'user' })
+			return
 		case 'turn/start':
 			runTurn(frame)
 			return

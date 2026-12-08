@@ -512,26 +512,32 @@ test('forceCapUsd 抬高上限时一并解除启动时的锁定，损坏账本�
 	assert.equal(corrupt.snapshot().lockedCode, 'ledger-corrupt')
 })
 
-test('snapshot.models：带价格目录行按最坏成本从低到高排列，无价格模型不入列', (t) => {
+test('snapshot.models：全部目录模型入列按最坏成本排列，无价格模型标记 priced=false 并用最贵预留', (t) => {
 	const env = fixture(t)
 	const guard = env.guard('models')
 	const models = guard.snapshot().models
-	assert.equal(models.length, 5, '6 行目录里 muse-image-1.0 无价格，不入列')
+	assert.equal(models.length, 6, '6 行目录模型全部入列，包括没价格的 muse-image-1.0')
 	assert.deepEqual(new Set(models.map((m) => m.modelId)), new Set([
 		'muse-spark-1.3-contributor',
 		'muse-spark-1.2-contributor',
 		'muse-spark-1.2',
 		'muse-spark-1.3',
-		'muse-wonder-1.0'
+		'muse-wonder-1.0',
+		'muse-image-1.0'
 	]))
 	for (let i = 1; i < models.length; i += 1) {
 		assert.ok(models[i].worstUsd >= models[i - 1].worstUsd, '按最坏成本非降序排列')
 	}
 	near(models[0].worstUsd, 0.1264, 1e-9, '最便宜模型的预留')
-	near(models[models.length - 1].worstUsd, 6.592, 1e-4, '最贵模型的预留')
+	near(models[models.length - 1].worstUsd, 6.592, 1e-4, '最贵预留封顶')
 	assert.equal(models.find((m) => m.modelId === 'muse-spark-1.3-contributor').isDefault, true, '目录默认模型标记')
 	assert.equal(models[0].inputUsd, 0.1)
 	assert.equal(models[0].outputUsd, 0.2)
+	const image = models.find((m) => m.modelId === 'muse-image-1.0')
+	assert.equal(image.priced, false, '无目录价格必须标记，让面板能说明按最贵预留')
+	assert.equal(image.inputUsd, null)
+	near(image.worstUsd, 6.592, 1e-4, '无价格模型用最贵目录价预留')
+	assert.equal(models.find((m) => m.modelId === 'muse-wonder-1.0').priced, true)
 })
 
 test('nearRatio：快照携带阈值，status 在剩余低于阈值时为 near', (t) => {

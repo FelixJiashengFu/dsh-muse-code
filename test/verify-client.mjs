@@ -69,6 +69,8 @@ if (source !== undefined) {
 	check('Host 注册 /budget 路由', indexSource.includes('${ROUTE_BASE}/budget'))
 	check('Host 导出 Config（capUsd 可在 patch 里调整）', indexSource.includes('export const Config'))
 	check('Host 注册 /model 路由（模型选择）', indexSource.includes('/model'))
+	check('Host 注册 /effort 路由（推理档位）', indexSource.includes('/effort'))
+	check('Host 注册 /auth 路由（API 密钥）', indexSource.includes('/auth'))
 }
 
 let loaded
@@ -118,10 +120,13 @@ if (loaded !== undefined) {
 			check('开关渲染出按钮', button !== undefined && typeof button.props.onClick === 'function')
 			if (button !== undefined) {
 				try {
-					button.props.onClick({
+					const event = {
 						preventDefault() {}, stopPropagation() {}, currentTarget: {}, target: {},
-						defaultPrevented: false, button: 0, buttons: 0, pointerId: 1, pointerType: 'mouse', type: 'click'
-					})
+						defaultPrevented: false, button: 0, buttons: 0, pointerId: 1, pointerType: 'mouse', type: 'click',
+						isDefaultPrevented: () => event.defaultPrevented, nativeEvent: null
+					}
+					event.nativeEvent = event
+					button.props.onClick(event)
 				} catch (error) {
 					// UI SDK press bookkeeping after the consumer handler (see
 					// panel-render.test.mjs): tolerated only when the POST fired.

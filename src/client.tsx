@@ -46,6 +46,18 @@ const STYLE_ID = 'dsh-muse-code/panel.css'
 /** Preset spending caps (USD) offered as one-tap chips in the budget card. */
 const CAP_PRESETS = [5, 10, 25, 50, 100]
 
+/** Reasoning-effort tiers (POST /effort); the wire vocabulary is closed. */
+const EFFORT_OPTIONS = [
+	{ value: 'none', short: '无' },
+	{ value: 'minimal', short: '极简' },
+	{ value: 'low', short: '低' },
+	{ value: 'medium', short: '中' },
+	{ value: 'high', short: '高' },
+	{ value: 'xhigh', short: '超高' },
+	{ value: 'max', short: '最大' },
+	{ value: 'ultra', short: '拉满' }
+]
+
 /** Approval modes the panel may pick (POST /mode); MSP owns the semantics. */
 const APPROVAL_MODES = [
 	{ value: 'onRequest', label: '按需审批（默认）', short: '按需审批' },
@@ -91,6 +103,8 @@ const CSS = `
 .mc-input:focus { outline: 2px solid color-mix(in srgb, var(--dsw-alias-brand-primary, #4f7cff) 45%, transparent); outline-offset: 0; }
 .mc-opt-label { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-secondary, #888); }
 .mc-opt-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.mc-custom-row { display: flex; gap: 8px; align-items: center; }
+.mc-custom-row .mc-input { flex: 1 1 auto; width: auto; }
 .mc-range {
 	flex: 1 1 160px; min-width: 140px; width: 100%; margin: 0; cursor: pointer;
 	accent-color: var(--dsw-alias-brand-primary, #4f7cff);
@@ -1148,6 +1162,25 @@ function SandboxNotice() {
 function SettingsStrip() {
 	const snapshot = useSnapshot()
 	const [error, setError] = useState('')
+	const [customDraft, setCustomDraft] = useState('')
+	const [auth, setAuth] = useState<any>(null)
+	const [keyDraft, setKeyDraft] = useState('')
+	const [authBusy, setAuthBusy] = useState(false)
+
+	// Credential presence is host-local state (Muse owns the secret), fetched
+	// once per mount; save/clear refresh it from their own replies.
+	useEffect(() => {
+		let alive = true
+		fetch(BASE + '/auth', { credentials: 'same-origin', cache: 'no-store' })
+			.then((response: any) => response.json())
+			.then((payload: any) => {
+				if (alive && payload?.ok === true) {
+					setAuth({ envKeyPresent: payload.status?.envKeyPresent === true, stored: payload.status?.stored === true })
+				}
+			})
+			.catch(() => {})
+		return () => { alive = false }
+	}, [])
 	const budget = snapshot.budget
 	const models = Array.isArray(budget?.models) ? budget.models : []
 	const liveModel = snapshot.session?.modelId ?? null
@@ -1176,11 +1209,64 @@ function SettingsStrip() {
 			.catch((reason: any) => setError(reason instanceof Error ? reason.message : String(reason)))
 	}
 
+	// Manual entry for models the shipped catalog does not know yet (the
+	// catalog lags the server — e.g. muse-ember-1.1). The host accepts any
+	// well-formed name; the spend guard reserves at the most expensive
+	// catalog prices for unlisted models.
+	const applyCustom = () => {
+		const value = customDraft.trim()
+		if (value === '') return
+		setCustomDraft('')
+		changeModel(value)
+	}
+
 	const changeMode = (value: string) => {
 		if (value === mode) return
 		setError('')
 		post(BASE + '/mode', { mode: value })
 			.catch((reason: any) => setError(reason instanceof Error ? reason.message : String(reason)))
+	}
+
+	const currentEffort = snapshot.effort ?? snapshot.session?.reasoningEffort ?? snapshot.effortPref ?? ''
+
+	const changeEffort = (value: string) => {
+		if (value === currentEffort) return
+		setError('')
+		post(BASE + '/effort', { effort: value })
+			.then((payload: any) => {
+				if (payload?.snapshot !== undefined) store.set({ ...store.get(), ...payload.snapshot })
+			})
+			.catch((reason: any) => setError(reason instanceof Error ? reason.message : String(reason)))
+	}
+
+	const saveKey = () => {
+		const apiKey = keyDraft.trim()
+		if (apiKey === '' || authBusy) return
+		setAuthBusy(true)
+		setError('')
+		post(BASE + '/auth', { action: 'set', apiKey })
+			.then((payload: any) => {
+				setKeyDraft('')
+				if (payload?.status !== undefined) {
+					setAuth({ envKeyPresent: payload.status.envKeyPresent === true, stored: payload.status.stored === true })
+				}
+			})
+			.catch((reason: any) => setError(reason instanceof Error ? reason.message : String(reason)))
+			.finally(() => setAuthBusy(false))
+	}
+
+	const clearKey = () => {
+		if (authBusy) return
+		setAuthBusy(true)
+		setError('')
+		post(BASE + '/auth', { action: 'clear' })
+			.then((payload: any) => {
+				if (payload?.status !== undefined) {
+					setAuth({ envKeyPresent: payload.status.envKeyPresent === true, stored: payload.status.stored === true })
+				}
+			})
+			.catch((reason: any) => setError(reason instanceof Error ? reason.message : String(reason)))
+			.finally(() => setAuthBusy(false))
 	}
 
 	return (
@@ -1199,7 +1285,7 @@ function SettingsStrip() {
 										key={option.value}
 										size="sm"
 										aria-pressed={active}
-										title={row === undefined ? option.label : `${option.label} · 最坏单次预留 ${usd(row.worstUsd)}`}
+										title={row === undefined ? option.label : `${option.label} · 最坏单次预留 ${usd(row.worstUsd)}${row.priced === false ? ' · 无目录价格（按最贵预留）' : ''}`}
 										{...(active ? { material: 'tinted', className: 'bg-blue-600 text-white' } : {})}
 										disabled={running}
 										onClick={() => changeModel(option.value)}
@@ -1208,6 +1294,24 @@ function SettingsStrip() {
 									</GlassButton>
 								)
 							})}
+						</div>
+						<div className="mc-custom-row">
+							<input
+								className="mc-input"
+								placeholder="自定义模型名，如 muse-ember-1.1"
+								aria-label="自定义模型名"
+								value={customDraft}
+								disabled={running}
+								onChange={(event: any) => setCustomDraft(event.target.value)}
+								onKeyDown={(event: any) => {
+									if (event.key !== 'Enter') return
+									event.preventDefault()
+									applyCustom()
+								}}
+							/>
+							<GlassButton size="sm" disabled={running || customDraft.trim() === ''} onClick={() => applyCustom()}>
+								使用自定义
+							</GlassButton>
 						</div>
 					</>
 				)}
@@ -1233,10 +1337,64 @@ function SettingsStrip() {
 						</div>
 					</>
 				) : null}
+				<div className="mc-opt-label">推理档位</div>
+				<div className="mc-opt-row">
+					{EFFORT_OPTIONS.map((option) => {
+						const active = option.value === currentEffort
+						return (
+							<GlassButton
+								key={option.value}
+								size="sm"
+								aria-pressed={active}
+								title={option.value}
+								{...(active ? { material: 'tinted', className: 'bg-blue-600 text-white' } : {})}
+								onClick={() => changeEffort(option.value)}
+							>
+								{option.short}
+							</GlassButton>
+						)
+					})}
+				</div>
+				<div className="mc-opt-label">Meta API 密钥</div>
+				<div className="mc-mode-hint">
+					{auth === null
+						? '密钥状态未知…'
+						: auth.envKeyPresent
+							? '环境变量 META_API_KEY 已设置（优先于已保存密钥）。'
+							: auth.stored
+								? '已保存密钥（muse auth）。'
+								: '未保存密钥 — 当前使用账号登录；也可以在这里粘贴 API 密钥。'}
+				</div>
+				<div className="mc-custom-row">
+					<input
+						className="mc-input"
+						type="password"
+						placeholder="粘贴 Meta API 密钥"
+						aria-label="Meta API 密钥"
+						autoComplete="off"
+						value={keyDraft}
+						disabled={authBusy}
+						onChange={(event: any) => setKeyDraft(event.target.value)}
+						onKeyDown={(event: any) => {
+							if (event.key !== 'Enter') return
+							event.preventDefault()
+							saveKey()
+						}}
+					/>
+					<GlassButton size="sm" material="tinted" className="bg-blue-600 text-white" disabled={authBusy || keyDraft.trim() === ''} onClick={() => saveKey()}>
+						{authBusy ? '保存中…' : '保存密钥'}
+					</GlassButton>
+					{auth !== null && auth.stored === true ? (
+						<GlassButton size="sm" material="tinted" className="bg-rose-600 text-white" disabled={authBusy} onClick={() => clearKey()}>
+							清除
+						</GlassButton>
+					) : null}
+				</div>
 				<div className="mc-mode-hint">
 					{workspace === null ? null : `工作区：${workspace}`}
 					{currentRow === undefined ? null : ` 当前模型最坏单次预留 ${usd(currentRow.worstUsd)}`}
-					{models.length === 0 ? null : ' 切换模型会重启 Muse 会话（面板历史清空，花费账本保留）。'}
+					{models.length === 0 ? null : ' 切换模型会重启 Muse 会话（面板历史清空，花费账本保留）；目录里没有的模型按最贵价格预留额度。'}
+					{' 密钥只经本机回环通过 stdin 交给 muse auth，不走命令行；保存后对之后启动的会话生效。'}
 				</div>
 				{error === '' ? null : <div className="mc-error">{error}</div>}
 			</div>

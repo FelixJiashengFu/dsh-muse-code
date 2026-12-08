@@ -127,12 +127,19 @@ HTTP 侧：`GET /budget` 只读，`POST /budget` 接受 `{ action: 'set-cap', ca
 - 花费是按**模型目录价格估算**的；Muse 服务端实际计费若与目录不同，估算会偏保守或偏松。服务端上报 `cost.usd` 时会一并记录（取三者最大），但不保证等于真实账单。
 - 上限累计在**本机账本**里，不是 Muse 账户余额：换机器或删除账本后从零开始。
 
-## 模型选择
+## 模型、推理档位与 API 密钥
 
-面板「会话设置」区的模型选择器列出模型目录里**有价格**的模型（`budget.models`，按最坏单次成本从低到高），并显示当前模型的最坏单次预留。
-切换模型走 `POST /model`（**仅用户**，与改上限同级的人工入口）：偏好持久化在状态文件 `~/.dsh/muse-code.json` 的 `modelId`；
-会话活着且空闲时立即以新模型重启会话（面板历史清空、账本保留），运行中或有待办时拒绝。选空即恢复 Muse 自身默认模型。
-实际差别主要是钱：以本机目录计，默认的贵模型最坏单次预留可达 $6.592，而 contributor 级别只有 $0.1264——在 $10 上限下后者能跑多得多。
+面板「会话设置」区：
+
+- **模型**：按钮组列出模型目录的全部模型（`budget.models`，按最坏单次成本从低到高；没价格的行也列出，标记为按最贵价格预留），并显示当前模型的最坏单次预留。
+  切换走 `POST /model`（**仅用户**）：活会话用 MSP `session/setModel` 当场切换（历史保留、下一轮起生效；老主机不支持时回退重启），未启动时只存偏好。
+  偏好持久化在状态文件 `modelId`；选空恢复 Muse 默认。目录之外的模型可在「自定义模型名」里手输（如 `muse-ember-1.1`——目录文件常常落后于服务端），护栏对未知模型按最贵价格预留。
+  实际差别主要是钱：以本机目录计，默认的贵模型最坏单次预留可达 $6.592，而 contributor 级别只有 $0.1264——在 $10 上限下后者能跑多得多。
+- **推理档位**：八档按钮（无/极简/低/中/高/超高/最大/拉满），走 `POST /effort`（**仅用户**）。活会话用 `session/setReasoningEffort` 即时改默认（运行中的回合保持原档位）；关闭时只存偏好，
+  下次启动会话后自动应用。档位只影响思考深度，不改变花费护栏的最坏情况预留（上下文/输出上限不变）。
+- **Meta API 密钥**：显示当前状态（环境变量 `META_API_KEY` 已设置 / `muse auth` 已存密钥 / 未保存用账号登录），密码框粘贴保存、按钮清除。
+  保存走 `POST /auth`：密钥经**子进程 stdin**交给 `muse auth set --provider meta --api-key-stdin`（不走命令行、插件不落盘存储，凭据归 Muse 的 `auth.json`）；
+  清除走 `muse logout`。保存对之后启动的 Muse 会话生效。
 
 ## 沙箱限制（本机实测）
 
@@ -185,7 +192,9 @@ muse sandbox windows setup
 | POST | `/approval` | `{ approvalId, choiceId, requirementId, feedback? }`（用户） |
 | POST | `/answer` | `{ userInputId, answers }`（用户，一次回答全部问题） |
 | POST | `/mode` | `{ mode }` 会话内审批模式（面板的模式选择器） |
-| POST | `/model` | `{ modelId }` 选择下次会话的模型（面板模型选择器；空字符串恢复 Muse 默认）**仅用户** |
+| POST | `/model` | `{ modelId }` 选择模型（面板模型区；活会话走 `session/setModel` 不重启，空字符串恢复 Muse 默认）**仅用户** |
+| POST | `/effort` | `{ effort }` 推理档位（`none/minimal/low/medium/high/xhigh/max/ultra`；活会话即时生效，关闭时只存偏好）**仅用户** |
+| GET/POST | `/auth` | API 密钥状态（GET 只回存在性）与设置（POST `{action:'set',apiKey}` 经 stdin 交给 `muse auth set`）/清除（`muse logout`）**仅用户** |
 | POST | `/options` | `{ disableSandbox }` **仅用户**（无工具对应） |
 | GET | `/budget` | 花费护栏快照 `{ ok, budget }`（只读） |
 | POST | `/budget` | `{ action: 'set-cap', capUsd }` 或 `{ action: 'reset', confirm: true }` **仅用户** |
@@ -251,9 +260,9 @@ npm run build # src/client.tsx + vendor/liquid-glass -> lib/client.js（已提�
 
 | 脚本 | 覆盖 | 断言数 |
 | --- | --- | --- |
-| `test/verify-client.mjs` | 用 stub 的 `window.__ModuleLoader__` 与假 Client ctx 加载构建后的 `lib/client.js`：注册 id、输入框开关、右侧栏 tab 注册与 tab 类型 `{ id: 'muse-code', kind: 'muse-code' }`、开关点击确实发出带 `content-type: application/json` + `x-muse-code: 1` 的 POST、Liquid Glass 标记、面板花费面、Host 接入 `SpendGuard`／账本／`/budget`／`/model`／`Config` | 23 |
-| `test/panel-render.test.mjs` | 用 mini hook runtime 真实渲染构建 bundle 里的 `Panel`／`Toggle`／`ApprovalCard`／`QuestionCard`／`BudgetBar`／`SandboxNotice` 与其 Liquid Glass 控件：注册、沙箱三段状态、锁定花费卡（预设档位与玻璃滑杆调上限、滑动重置在场、配置固定的提示）、审批备注只在 `acceptsFeedback` 时提交、多问题一次性 `/answer`、各类 item 渲染与 `reminderChild` 过滤、开关徽标数含提问、审批模式与模型选择器 | 14 |
-| `test/budget.test.mjs` + `test/enforcement.test.mjs` + `test/msp-launch.test.mjs` | `SpendGuard` 计价与预留、配置上限压过账本且抬高即解锁（`forceCapUsd`/`capSource`/`nearRatio`/`models`）、锁定／解锁、超限后拒绝发起调用、换模型/换工作区重启与拒绝条件、空闲打断、Windows/macOS/Linux 启动解析 | node:test |
+| `test/verify-client.mjs` | 用 stub 的 `window.__ModuleLoader__` 与假 Client ctx 加载构建后的 `lib/client.js`：注册 id、输入框开关、右侧栏 tab 注册与 tab 类型 `{ id: 'muse-code', kind: 'muse-code' }`、开关点击确实发出带 `content-type: application/json` + `x-muse-code: 1` 的 POST、Liquid Glass 标记、面板花费面、Host 接入 `SpendGuard`／账本／`/budget`／`/model`／`/effort`／`/auth`／`Config` | 26 |
+| `test/panel-render.test.mjs` | 用 mini hook runtime 真实渲染构建 bundle 里的 `Panel`／`Toggle`／`ApprovalCard`／`QuestionCard`／`BudgetBar`／`SandboxNotice` 与其 Liquid Glass 控件：注册、沙箱三段状态、锁定花费卡（预设档位与滑杆调上限、滑动重置在场、配置固定的提示）、审批备注只在 `acceptsFeedback` 时提交、多问题一次性 `/answer`、各类 item 渲染与 `reminderChild` 过滤、开关徽标数含提问、审批模式/模型/自定义模型/推理档位/API 密钥区 | 17 |
+| `test/budget.test.mjs` + `test/enforcement.test.mjs` + `test/msp-launch.test.mjs` | `SpendGuard` 计价与预留、配置上限压过账本且抬高即解锁（`forceCapUsd`/`capSource`/`nearRatio`/`models`）、锁定／解锁、超限后拒绝发起调用、活会话换模型（`session/setModel` 与重启回退）、推理档位应用、换工作区重启与拒绝条件、空闲打断、Windows/macOS/Linux 启动解析 | node:test |
 
 ```bash
 npm test
