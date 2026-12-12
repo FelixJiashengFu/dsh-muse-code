@@ -491,6 +491,9 @@ test('花费上限：cost.usd=9.99 在 5 秒内锁定并强制停止，后续 pr
 	assert.equal(host.methods.filter((method) => method === 'turn/start').length, 1, '锁定后不得再发起 turn')
 	await assert.rejects(() => controller.start(), (error) => String(error?.message ?? '').includes('花费上限'))
 	assert.equal(specs.length, 1)
+	env.budget.setCap(25)
+	assert.equal(controller.snapshot().lastError, null, '解锁后不再显示旧的超限错误')
+	assert.equal(controller.snapshot().needsRestart, true)
 })
 
 test('未到上限：cost.usd=0.01 不锁定，会话回到 idle 且还能继续', { timeout: 30_000 }, async (t) => {

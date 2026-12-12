@@ -10,4 +10,4 @@
 @import "tailwindcss/utilities.css";
 
 @source "../vendor/liquid-glass";
-@source "./client.tsx";
+@source "./*.tsx";

@@ -436,6 +436,9 @@ test('roundUsd / formatUsd 的输出符合面板文案约定', () => {
 	assert.equal(formatUsd(0), '$0.00')
 	assert.equal(formatUsd(-1.5), '$-1.50')
 	assert.equal(formatUsd(0.1264), '$0.13')
+	assert.equal(formatUsd(0.125), '$0.13')
+	assert.equal(formatUsd(-0.125), '$-0.13')
+	assert.equal(formatUsd(1.005), '$1.00')
 	assert.equal(formatUsd(0.002), '$0.0020')
 	assert.equal(formatUsd(Number.NaN), '$?')
 	assert.equal(formatUsd(undefined), '$?')
@@ -478,27 +481,25 @@ test('forceCapUsd 抬高上限时一并解除启动时的锁定，损坏账本�
 	first.lock('safety-margin')
 	assert.equal(first.locked, true)
 
-	// Same ledger，这次启动带更高的配置上限：spent 9.9 <= 25，锁定解除。
+	// 新上限足够覆盖已花费的 9.9 和预留的 0.1264，重新启动时会解除锁定。
 	const raised = new SpendGuard({
 		catalogDir: env.catalogDir,
 		stateFile: join(env.root, 'unlock.json'),
 		forceCapUsd: 25
 	})
-	assert.equal(raised.locked, false, '配置上限已覆盖已花费时不应继续锁定')
+	assert.equal(raised.locked, false, '配置上限能覆盖已花费和预留时应解锁')
 	assert.equal(raised.snapshot().lockedCode, null)
 	assert.equal(raised.capUsd, 25)
 
-	// 已花费超过配置上限时仍保持解锁？不：构造只看 spent<=cap，超过则保持锁定基线由预检处理。
-	// 这里验证 spent > cap 的配置不会误解锁：先花 9.9 再用更低的配置上限启动。
+	// 使用刚解锁的账本，调低配置上限后应在预检阶段拒绝调用。
 	const lowered = new SpendGuard({
 		catalogDir: env.catalogDir,
 		stateFile: join(env.root, 'unlock.json'),
 		forceCapUsd: 5
 	})
-	// lowered 构造时账本（已被 raised 写回 cap=25、未锁定）读入为未锁定；
-	// forceCap=5 后 spent(9.9) > cap，但构造期不锁——预检会在首个回合前锁住。
 	assert.equal(lowered.capUsd, 5)
 	assert.equal(lowered.locked, false, '构造期不主动锁定，锁定由 evaluate/预检负责')
+	assert.equal(lowered.evaluate(0.1264).reasonCode, 'cap-reached')
 
 	// 损坏账本：forceCap 也不能解锁，必须显式 reset。
 	const broken = join(env.root, 'broken-unlock.json')
@@ -565,4 +566,129 @@ test('snapshot 全是可 JSON 序列化的普通值', (t) => {
 	assert.equal(snapshot.status, 'ok')
 	assert.equal(snapshot.catalogOk, true)
 	assert.equal(typeof snapshot.updatedAt, 'number')
+})
+
+test('兼容旧 v1 账本，重启后去重，含分隔符的会话和回合不会误判', (t) => {
+	const env = fixture(t)
+	const previous = {
+		version: 1, capUsd: 30, locked: false,
+		sessions: { old: { serverUsd: 1, localUsd: 0.5, turnUsd: 0, partial: true } }
+	}
+	writeFileSync(join(env.root, 'previous.json'), JSON.stringify(previous))
+	const first = env.guard('previous')
+	assert.equal(first.capUsd, 30)
+	assert.equal(first.spentUsd, 1)
+	assert.equal(first.snapshot().partial, true)
+	const report = { sessionId: 'a:b', turnId: 'c', usage: { inputTokens: 1_000_000 }, modelId: 'muse-wonder-1.0' }
+	assert.equal(first.recordTurnUsage(report).changed, true)
+	const next = env.guard('previous')
+	assert.equal(next.recordTurnUsage(report).changed, false)
+	assert.equal(next.spentUsd, 5)
+	assert.equal(next.recordTurnUsage({ ...report, sessionId: 'a', turnId: 'b:c' }).changed, true)
+	assert.equal(next.spentUsd, 9)
+	next.reset()
+	assert.equal(next.recordTurnUsage(report).changed, true)
+	assert.equal(next.spentUsd, 4)
+})
+
+test('延迟到达的累计报告不会减少已经确认的花费', (t) => {
+	const guard = fixture(t).guard()
+	guard.recordUsage({ sessionId: 's', cumulative: { cost: { usd: 9 } } })
+	const stale = guard.recordUsage({ sessionId: 's', cumulative: { cost: { usd: 1 } } })
+	assert.equal(stale.changed, false)
+	assert.equal(guard.spentUsd, 9)
+	assert.equal(guard.evaluate(2).reasonCode, 'safety-margin')
+})
+
+test('写入失败立即锁定，保留原路径，重置成功后才重新放行', (t) => {
+	const env = fixture(t)
+	const guard = env.guard('write-failure')
+	rmSync(guard.stateFile)
+	mkdirSync(guard.stateFile)
+	const written = guard.recordUsage({ sessionId: 's', cumulative: { cost: { usd: 1 } } })
+	assert.equal(written.snapshot.lockedCode, 'ledger-corrupt')
+	assert.equal(guard.evaluate(0).allowed, false)
+	assert.equal(guard.setCap(25).locked, true)
+	assert.equal(guard.reset().locked, true)
+	assert.equal(statSync(guard.stateFile).isDirectory(), true)
+	assert.equal(readdirSync(env.root).some(name => name.includes('.tmp-')), false)
+	rmSync(guard.stateFile, { recursive: true })
+	assert.equal(guard.setCap(25).locked, true)
+	assert.equal(guard.reset().locked, false)
+	assert.equal(guard.evaluate(1).allowed, true)
+})
+
+test('缓存更贵时按较高单价预留，未知模型也涵盖未单列缓存价的行', (t) => {
+	const env = fixture(t)
+	const limits = { context_limit: 1_000_000, output_limit: 1_000_000 }
+	const rows = [
+		{ model_id: 'expensive-cache', ...limits, cost: { input: 1, output: 2, cached: 4 } },
+		{ model_id: 'no-cache-rate', ...limits, cost: { input: 7, output: 2 } }
+	]
+	writeFileSync(join(env.catalogDir, 'catalog.json'), JSON.stringify({ rows }))
+	const guard = env.guard()
+	assert.equal(guard.reserveFor('expensive-cache'), 6)
+	assert.equal(guard.snapshot().models.find(row => row.modelId === 'expensive-cache').worstUsd, 6)
+	assert.equal(costFromCounters({ inputTokens: 1_000_000 }, rows[0].cost), 4)
+	const report = { modelId: 'unknown', usage: { inputTokens: 1_000_000, cacheReadTokens: 1_000_000, cacheWriteTokens: 0 } }
+	assert.equal(guard.recordTurnUsage(report).snapshot.spentUsd, 7)
+})
+
+test('锁定时的预留跨重启保留，配置或面板额度必须足额，旧账本会重算预留', (t) => {
+	const env = fixture(t)
+	const first = env.guard()
+	first.recordUsage({ sessionId: 's', cumulative: { cost: { usd: 9 } }, modelId: 'muse-spark-1.3' })
+	assert.equal(first.evaluate(3).reasonCode, 'safety-margin')
+	first.lock('safety-margin')
+	const second = env.guard('spend', { forceCapUsd: 11 })
+	assert.equal(second.locked, true)
+	assert.equal(second.snapshot().reservedUsd, 3)
+	second.setReserve(0)
+	assert.equal(second.setCap(11.99).locked, true)
+	assert.equal(env.guard('spend', { forceCapUsd: 12 }).locked, false)
+
+	const exact = env.guard('exact')
+	exact.recordUsage({ sessionId: 's', cumulative: { cost: { usd: 10 } } })
+	exact.evaluate(0)
+	exact.lock('cap-reached')
+	assert.equal(env.guard('exact', { forceCapUsd: 10 }).locked, true)
+	assert.equal(exact.setCap(10).locked, true)
+	assert.equal(exact.setCap(10.01).locked, false)
+
+	const legacy = { version: 1, capUsd: 10, locked: true, lockedCode: 'safety-margin',
+		lastModelId: 'muse-wonder-1.0', sessions: { s: { serverUsd: 9, localUsd: 0 } } }
+	writeFileSync(join(env.root, 'legacy.json'), JSON.stringify(legacy))
+	const restored = env.guard('legacy', { forceCapUsd: 12 })
+	assert.equal(restored.locked, true)
+	assert.equal(restored.snapshot().reservedUsd, restored.reserveFor('muse-wonder-1.0'))
+	assert.equal(restored.setCap(16).locked, false)
+
+	writeFileSync(join(env.root, 'retry.json'), JSON.stringify(legacy))
+	const delayed = join(env.root, 'delayed-catalog')
+	const retry = env.guard('retry', { forceCapUsd: 25, catalogDir: delayed })
+	assert.equal(retry.locked, true)
+	mkdirSync(delayed)
+	writeFileSync(join(delayed, 'restored.json'), JSON.stringify({ rows: CATALOG_ROWS }))
+	assert.equal(retry.reloadCatalog().setCap(25).locked, false)
+})
+
+test('极端计数或价格溢出时，预留与实际计费都不能被忽略或序列化为 null', (t) => {
+	const env = fixture(t)
+	const guard = env.guard('overflow', { capUsd: 100_000 })
+	const giant = Number.MAX_VALUE
+	const price = { input: 4, output: 0 }
+	const usage = { promptTokens: giant }
+	for (const usd of [worstCaseCallUsd({ contextLimit: giant }, price), costFromCounters(usage, price)]) {
+		assert.ok(Number.isFinite(usd) && usd > 100_000)
+		assert.equal(guard.evaluate(usd).allowed, false)
+	}
+	for (const sessionId of ['s', 't']) {
+		for (const turnId of ['1', '2']) {
+			const report = { sessionId, turnId, usage, modelId: 'muse-wonder-1.0' }
+			assert.equal(guard.recordTurnUsage(report).changed, true)
+		}
+	}
+	const restored = env.guard('overflow')
+	assert.ok(Number.isFinite(restored.spentUsd) && restored.spentUsd > 100_000)
+	assert.equal(restored.evaluate(0).reasonCode, 'cap-reached')
 })

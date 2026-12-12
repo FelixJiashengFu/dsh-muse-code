@@ -24,7 +24,6 @@
  * Run `npm run build` first, then: node test/panel-render.test.mjs
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -188,18 +187,58 @@ await check('panel-idle-sandbox-unavailable', () => {
 	assert.ok(buttonByText(handle, '检测沙箱'), 'probe button present')
 	assert.ok(text.includes('滑动开启无沙箱模式（危险）'), 'slide-to-confirm enable present')
 	assert.equal(store.tabId, 'tab-9', 'tab id captured for closePanel')
-	assert.ok(inputByPlaceholder(handle, '交给 Muse Code 的任务，回车发送（Shift+回车换行）'), 'composer placeholder')
+	assert.ok(inputByLabel(handle, '给 Muse 的任务'), 'composer placeholder')
 })
 
-await check('composer-send-label-box-model', () => {
+await check('composer-native-send-and-ime', async () => {
 	seed()
 	const handle = mount(Panel, { sessionId: 'session-1' })
 	const button = buttonByText(handle, '发送')
-	assert.ok(button?.props.className.split(' ').includes('mc-send'), 'send button opts into the label fix')
-	assert.ok(findAll(button, (el) => el.type === 'span' && el.props.className?.split(' ').includes('box-content')).length > 0,
-		'the vendored button still uses the measured label wrapper')
-	assert.match(readFileSync(CLIENT_PATH, 'utf8'), /\.mc-send > \.box-content \{ box-sizing: content-box; \}/,
-		'the bundle restores content-box outside the Tailwind layer')
+	assert.ok(button.props.className.split(' ').includes('mc-send'))
+	assert.equal(button.props.disabled, true)
+	const field = () => inputByLabel(handle, '给 Muse 的任务')
+	const before = calls.length
+	await press(handle, buttonByText(handle, '了解项目结构'))
+	assert.match(field().props.value, /README/)
+	assert.equal(calls.length, before, 'suggestions only populate a draft')
+	type(handle, field(), '检查冒烟测试')
+	const enter = (props = {}) => field().props.onKeyDown({ key: 'Enter', ...fakeEvent(), ...props })
+	enter({ nativeEvent: { isComposing: true } })
+	enter({ keyCode: 229 })
+	enter({ shiftKey: true })
+	enter({ repeat: true })
+	assert.equal(calls.length, before)
+	enter()
+	enter()
+	type(handle, field(), '还在输入')
+	await flush()
+	handle.rerender()
+	assert.equal(calls.length, before + 1, 'repeated submit sends only one prompt')
+	assert.deepEqual(calls.at(-1).body, { text: '检查冒烟测试', steer: false, sessionId: 'session-1' })
+	assert.equal(field().props.value, '还在输入', 'a slow reply preserves new input')
+})
+
+await check('snapshot-stream-bounds-and-immutable-deltas', () => {
+	seed({ lastError: 'old error' })
+	store.apply({ type: 'turn', turn: { terminal: { status: 'completed' } } })
+	assert.equal(store.get().lastError, null)
+	for (let id = 0; id < 401; id++) store.apply({ type: 'item', item: { itemId: id, summary: ['旧'] } })
+	const old = store.get().items
+	assert.equal(old.length, 400)
+	assert.equal(old[0].itemId, 1)
+	store.apply({ type: 'delta', itemId: 1, field: 'summary.0', delta: '的' })
+	assert.equal(old[0].summary[0], '旧')
+	assert.equal(store.get().items[0].summary[0], '旧的')
+	store.apply({ type: 'delta', itemId: 1, field: '__proto__.bad', delta: 'ignore' })
+	assert.equal(store.get().items[0].bad, undefined)
+})
+
+await check('fenced-code-renders-as-inert-text', () => {
+	seed({ items: [{ itemId: 'i', kind: 'agentMessage', text: '示例\n```html\n<img src=x>\n```' }] })
+	const handle = mount(Panel, { sessionId: 'session-1' })
+	assert.equal(findAll(handle.tree, el => el.type === 'img').length, 0)
+	assert.ok(textOf(handle.tree).includes('<img src=x>'))
+	assert.ok(findAll(handle.tree, el => el.props['aria-label'] === '复制代码').length)
 })
 
 // ── 2. unsandboxed mode: red strip and the only way back ────────────────────
@@ -396,10 +435,17 @@ await check('toggle-badge-and-state', () => {
 	assert.match(String(button.props.title), /已开启/)
 })
 
-// ── 9. approval-mode picker (glass button group) ────────────────────────────
+async function mountSettings() {
+	const handle = mount(Panel, { sessionId: 'session-1' })
+	assert.equal(foldButton(handle, '工作区'), undefined, 'settings stay out of chat')
+	await press(handle, findAll(handle.tree, el => el.props['aria-label'] === '会话设置')[0])
+	return handle
+}
+
+// ── 9. approval-mode picker ────────────────────────────
 await check('mode-picker-present', async () => {
 	seed()
-	const handle = mount(Panel, { sessionId: 'session-1' })
+	const handle = await mountSettings()
 	await press(handle, foldButton(handle, '审批模式'))
 	const active = buttonByText(handle, '按需审批')
 	assert.ok(active, 'approval mode buttons rendered')
@@ -425,7 +471,7 @@ await check('settings-strip-model-picker', async () => {
 			]
 		}
 	})
-	const handle = mount(Panel, { sessionId: 'session-1' })
+	const handle = await mountSettings()
 	const text = textOf(handle.tree)
 	assert.ok(text.includes('跟随 DSH'), 'workspace mode is visible while folded')
 	assert.ok(text.includes('最坏单次预留'), 'current model reserve hint shown')
@@ -442,7 +488,7 @@ await check('settings-strip-model-picker', async () => {
 
 await check('workspace-settings', async () => {
 	seed()
-	const handle = mount(Panel, { sessionId: 'session-1' })
+	const handle = await mountSettings()
 	await press(handle, foldButton(handle, '工作区'))
 	const field = inputByLabel(handle, '工作区路径')
 	assert.equal(field.props.value, 'K:\\Redshift', 'the active path is populated when opened')
@@ -454,13 +500,13 @@ await check('workspace-settings', async () => {
 	assert.deepEqual(calls.at(-1).body, { path: 'K:\\Second Project', sessionId: 'session-1' })
 
 	seed({ workspacePinned: 'K:\\Second Project' })
-	const pinned = mount(Panel, { sessionId: 'session-1' })
+	const pinned = await mountSettings()
 	await press(pinned, foldButton(pinned, '工作区'))
 	await press(pinned, buttonByText(pinned, '恢复跟随 DSH'))
 	assert.deepEqual(calls.at(-1).body, { path: null, sessionId: 'session-1' })
 
 	seed({ status: 'running' })
-	const running = mount(Panel, { sessionId: 'session-1' })
+	const running = await mountSettings()
 	await press(running, foldButton(running, '工作区'))
 	assert.equal(inputByLabel(running, '工作区路径').props.disabled, true)
 })
@@ -477,7 +523,7 @@ await check('settings-strip-custom-model', async () => {
 			]
 		}
 	})
-	const handle = mount(Panel, { sessionId: 'session-1' })
+	const handle = await mountSettings()
 	await press(handle, foldButton(handle, '模型'))
 	assert.ok(buttonByText(handle, 'muse-ember-1.0'), 'unpriced catalog model (ember) is listed')
 	const field = inputByPlaceholder(handle, '自定义模型名，如 muse-ember-1.1')
@@ -498,7 +544,7 @@ await check('budget-config-fixed-hint', () => {
 // ── 9d. reasoning-effort tiers ──────────────────────────────────────────────
 await check('effort-tier-buttons', async () => {
 	seed({ effort: 'high' })
-	const handle = mount(Panel, { sessionId: 'session-1' })
+	const handle = await mountSettings()
 	await press(handle, foldButton(handle, '推理档位'))
 	const active = buttonByText(handle, '高')
 	assert.ok(active, 'effort tier buttons rendered')
@@ -556,7 +602,7 @@ await check('panels-collapsible', async () => {
 			]
 		}
 	})
-	const handle = mount(Panel, { sessionId: 'session-1' })
+	const handle = await mountSettings()
 	text = textOf(handle.tree)
 	assert.equal(buttonByText(handle, 'muse-spark-1.3-contributor'), undefined, 'model buttons hidden while folded')
 	assert.ok(text.includes('muse-wonder-1.0'), 'folded model head shows the live model')
@@ -578,7 +624,7 @@ await check('panels-collapsible', async () => {
 // ── 9f. API key block ───────────────────────────────────────────────────────
 await check('api-key-block', async () => {
 	seed()
-	const handle = mount(Panel, { sessionId: 'session-1' })
+	const handle = await mountSettings()
 	const text = textOf(handle.tree)
 	assert.ok(text.includes('Meta API 密钥'), 'api key section labelled')
 	await press(handle, foldButton(handle, 'Meta API 密钥'))

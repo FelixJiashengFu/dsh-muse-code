@@ -11,12 +11,16 @@ DSH 浏览器 (src/client.tsx ──构建──> lib/client.js，Liquid Glass �
         ▲ SSE /plugins/dsh-muse-code/events
         │
 DSH Host (lib/index.js)
-  └─ MuseController (lib/controller.js) ── NDJSON JSON-RPC ──> muse serve  (MSP schema v1)
-        ▲
-        └─ 聊天工具: muse_open / muse_prompt / muse_read / muse_status / muse_interrupt
+  ├─ MuseController (lib/controller.js) ── NDJSON JSON-RPC ──> muse serve
+  ├─ SpendGuard (lib/budget.js) ──> 模型目录、花费账本
+  └─ lib/core.js ──> lib/muse_core.wasm
+        ├─ core/src/session.rs   消息、回合、历史与待办合并
+        └─ core/src/budget.rs    模型计价、预留、账本及锁定判断
 ```
 
-`lib/client.js` 是构建产物（已提交进仓库，安装时不需要构建）：改 `src/client.tsx` 或 `vendor/` 后运行 `npm install && npm run build`（esbuild 打包 + Tailwind utilities 生成，见 `scripts/build-client.mjs`）。
+**Rust 核心**编译到 `wasm32-unknown-unknown`，在 DSH 的 Node 进程中运行，不需要额外的常驻服务。每个控制器和花费护栏各自拥有独立的 Wasm 实例，共享一次编译的模块。模块没有宿主导入，目录访问、时间戳、子进程、HTTP 和 SSE 由 Node 提供。无法加载 Wasm 或创建护栏时，插件会停止初始化。
+
+**消息传递**使用同步的 UTF-8 JSON 请求和响应。每次调用通过 `prepare` 取得可写缓冲区，再用 `invoke` 和 `response_len` 读取结果。堆扩容可能更换底层内存，所以读取时重新获取视图。MSP 增量只传本次新增的内容，获取快照时才展开历史。Rust 和侧栏均保留最近 400 条记录。
 
 - Host 侧只启动**一个** `muse serve` 子进程、一个 MSP 会话；面板、开关、聊天工具读写的都是这份状态。
 - 面板使用原生右侧边栏（`ctx.sidebarRightTabs.register` 注册 tab 类型 + `sidebar.right.pane.tab` 注册内容槽），不是 iframe。
@@ -36,24 +40,24 @@ DSH Host (lib/index.js)
 
 ## 花费上限
 
-每次 Muse 会话都受一个**本地花费护栏**（`lib/budget.js`）约束：上限默认 **$10**，达到后自动强制停止，之后不再发起任何模型调用。护栏保证的是「最坏情况」，不是账单读数。
+每次 Muse 会话都受一个**本地花费护栏**（`core/src/budget.rs` 与 `lib/budget.js`）约束：上限默认 **$10**，达到后自动强制停止，之后不再发起任何模型调用。护栏保证的是「最坏情况」，不是账单读数。
 
 **自己调整上限有三个入口，效果相同（都写入同一本账本/配置校验）：**
 
 1. **面板花费卡**（锁定或未锁定都可达）：点开「调整上限」后，预设档位 `$5 / $10 / $25 / $50 / $100` 一键切换，
-   或拖动玻璃滑杆（$1–$100）+ 精确输入（任意 `0.01–100000` 美元）后点「保存上限」。面板实时显示花费/剩余/预留与当前生效值。
+   或拖动滑杆（$1–$100）+ 精确输入（任意 `0.01–100000` 美元）后点「保存上限」。面板实时显示花费/剩余/预留与当前生效值。
 2. **插件配置 `capUsd`**：在 `cordis.patch.yml` 的 `muse-code` 行里填写 `config: { capUsd: 25 }`。
    填写后**每次启动以它为准**（压过账本里保存的面板值，快照里 `capSource: 'config'`）；不填则以面板保存的值为准。
    可选的 `warnRatio`（0.05–0.9，默认 0.2）决定花费栏在剩余额度低于上限多少比例时变琥珀色。改配置后重载插件生效。
-3. **提高上限解锁**：锁定后把上限提高（任一入口）到「已花费 + 安全预留 ≤ 新上限」即自动解锁；仍不够则保持锁定，面板显示原因。
+3. **提高上限解锁**：锁定后把上限提高（任一入口）到「新上限大于已花费，且足以覆盖安全预留」可解除额度锁定；仍不够则保持锁定，面板显示原因。
 
 上限永远只能由**用户**改：没有对应的聊天工具（模型不能抬高自己的花费上限），`POST /budget` 仍要求面板的那套
 `content-type: application/json` + `x-muse-code: 1` 头。
 
 - **计价来源**：Muse CLI 自带的模型价格目录（`~/.local/share/muse/model-catalog/*.json`，按 `mtimeMs` 取最新一份），每个模型有 `input` / `output` / `cached` 单价（USD / 1M tokens）、`context_limit`、`output_limit`。
 - **最坏成本预留**：一次调用最多花
-  `R = context_limit × input单价 / 1e6 + output_limit × output单价 / 1e6`
-  （上下文窗口和输出上限是硬上限，所以单次调用不可能超过 R）。**每次调用完成后**（MSP `session/tokenUsage`）记录花费；只要 `已花费 + R > 上限` 就立即锁定，而不是等真的花满 $10。**不使用平均/历史成本**做预留。
+  `R = context_limit × max(input单价, cached单价) / 1e6 + output_limit × output单价 / 1e6`
+  。指定了后台模型时，两者的预留取较大值。**每次调用完成后**（MSP `session/tokenUsage`）记录花费；只要 `已花费 + R > 上限` 就立即锁定，而不是等真的花满 $10。**不使用平均/历史成本**做预留。
 - **未知模型**：目录里查不到、或该行没有 `cost` 时，用目录中**最贵**的价格计算本地成本与预留，宁可多留余量。
 - 面板顶部的花费栏实时显示 `花费 / 上限`、`剩余`、进度条（剩余不足 20% 变琥珀色）、当前安全预留 `R`，以及锁定原因与解锁表单；`muse_status` 也会输出同样的花费行。
 
@@ -94,6 +98,8 @@ HTTP 侧：`GET /budget` 只读，`POST /budget` 接受 `{ action: 'set-cap', ca
   "lockedReason": null,
   "lockedAt": null,
   "spentUsdAtLock": null,
+  "reservedUsdAtLock": null,
+  "turnIds": [],
   "lastModelId": null,
   "catalogPath": null,
   "sessions": {
@@ -102,6 +108,7 @@ HTTP 侧：`GET /budget` 只读，`POST /budget` 接受 `{ action: 'set-cap', ca
 }
 ```
 
+- v1 账本增加两个可选字段。`turnIds` 保存最近 500 组成功计费的会话 ID 和回合 ID，防止重启后重复计费。`reservedUsdAtLock` 保存锁定时的预留金额。读取旧账本时，如锁定记录缺少预留，会尝试用目录重算。无法确定预留时继续锁定。
 - 会话花费 = `max(serverUsd, localUsd, turnUsd)`：服务端上报的 `cumulative.cost.usd`、按模型目录重算的累计估计、逐回合累计的估计，三者取最大以避免重复计数。
 - **账本损坏 → 锁定（fail-closed）**：JSON 解析失败或 `version` 不认识时，坏文件改名为 `muse-code-spend.json.corrupt-<时间戳>` 保留，插件进入锁定态（`ledger-corrupt`），绝不静默清零。
 - **目录不可用 → 只拒绝、不锁定**：读不到模型目录时无法计算预留，护栏以 `catalog-missing` 拒绝新的调用（fail-closed），但保持未锁定；目录恢复后重新读取即可继续。
@@ -115,13 +122,13 @@ HTTP 侧：`GET /budget` 只读，`POST /budget` 接受 `{ action: 'set-cap', ca
 
 ## 模型、推理档位与 API 密钥
 
-面板「会话设置」区：
+点击右上角 **设置**，或从输入框附近的目录、模型和审批按钮直接进入对应设置。按 Esc 或点击 **完成** 返回对话。
 
 设置区每个区块（工作区、模型、审批模式、推理档位、Meta API 密钥）都是可折叠的，默认收起，标题行右侧显示当前值（当前模型、审批模式简称、当前档位、密钥状态），点标题行展开/收起。上面的花费卡同样可整卡折叠（收起后只剩花费/剩余标题行与进度条）；锁定状态下花费卡强制展开且没有折叠开关，保证解锁入口始终看得见。沙箱警告条与待审批/提问卡不折叠。
 
 - **模型**：按钮组列出模型目录的全部模型（`budget.models`，按最坏单次成本从低到高；没价格的行也列出，标记为按最贵价格预留），并显示当前模型的最坏单次预留。
   切换走 `POST /model`（**仅用户**）：活会话用 MSP `session/setModel` 当场切换（历史保留、下一轮起生效；老主机不支持时回退重启），未启动时只存偏好。
-  偏好持久化在状态文件 `modelId`；选空恢复 Muse 默认。目录之外的模型可在「自定义模型名」里手输（如 `muse-ember-1.1`——目录文件常常落后于服务端），护栏对未知模型按最贵价格预留。
+  偏好持久化在状态文件 `modelId`；目录之外的模型可在「自定义模型名」里手输（如 `muse-ember-1.1`——目录文件常常落后于服务端），护栏对未知模型按最贵价格预留。
   实际差别主要是钱：以本机目录计，默认的贵模型最坏单次预留可达 $6.592，而 contributor 级别只有 $0.1264——在 $10 上限下后者能跑多得多。
 - **推理档位**：八档按钮（无/极简/低/中/高/超高/最大/拉满），走 `POST /effort`（**仅用户**）。活会话用 `session/setReasoningEffort` 即时改默认（运行中的回合保持原档位）；关闭时只存偏好，
   下次启动会话后自动应用。档位只影响思考深度，不改变花费护栏的最坏情况预留（上下文/输出上限不变）。
@@ -188,6 +195,8 @@ muse sandbox windows setup
 | GET | `/budget` | 花费护栏快照 `{ ok, budget }`（只读） |
 | POST | `/budget` | `{ action: 'set-cap', capUsd }` 或 `{ action: 'reset', confirm: true }` **仅用户** |
 
+护栏拒绝启动或发送任务时，HTTP 返回 409 和具体原因。解锁后可在侧栏重新启动会话。
+
 SSE 事件（`data: {"type": ...}`）：
 
 `snapshot` · `enabled` · `status` · `load` · `usage` · `budget` · `turn` · `item` · `delta` · `approval` · `approval-resolved` · `question` · `question-settled` · `prompt-ack` · `open-panel`
@@ -214,7 +223,7 @@ SSE 事件（`data: {"type": ...}`）：
 5. **审批/回答只能由用户操作**：面板是唯一入口；聊天工具只能读取 `muse_status` 里的待办列表。
 6. **transcript 只是本进程的内存投影**：SSE 重连或刷新页面会收到当前快照，但不会重放更早的历史；
    插件也不做 Muse 会话列表/分页浏览。
-7. **关闭面板标签 ≠ 关闭 Muse**：关掉右侧标签只是收起视图，`muse serve` 仍在运行；开关才是唯一的启停入口。
+7. **关闭标签**只收起面板，`muse serve` 仍在运行。关闭 Muse 请使用主输入框的开关。
 8. **花费上限只管本插件**：插件只约束自己启动的 `muse serve`；用户在终端手动运行的 `muse`、其它工具启动的 Muse、
    以及 Muse 账户在别处产生的费用都不受影响。花费是按 Muse 模型目录价格估算的（服务端 `cost.usd` 也参与取最大值），
    与真实账单可能有偏差，详见「花费上限」。
@@ -231,32 +240,39 @@ SSE 事件（`data: {"type": ...}`）：
 plugin_manager install_bundle <本目录绝对路径>
 ```
 
-改 host 半（`lib/index.js` / `lib/budget.js` / `lib/controller.js` / `lib/msp.js`）后需要重载插件（让 DSH 重新加载 `dsh-muse-code`；最稳妥是重启 DSH Web），改 client 半则先构建再刷新页面一次：
+### 源码和构建
+
+- `src/client.tsx` 注册宿主插槽。`src/store.ts` 维护共享的 SSE 快照和 POST 请求。`src/panel.tsx`、`transcript.tsx`、`notices.tsx`、`settings.tsx`、`budget.tsx` 分别负责布局与输入、消息、审批及沙箱提示、设置、花费。样式在 `src/panel.css`。
+- `vendor/liquid-glass/` 保留上游组件，供主输入框开关、审批和滑动确认使用。Tailwind 生成工具类，esbuild 把组件和样式一起打包。React 由 DSH 模块表提供。
+- `core/Cargo.lock` 固定 Rust 依赖。构建脚本从 Cargo 的 JSON 输出中定位 Wasm，支持自定义 `CARGO_TARGET_DIR`。分发时保留 `lib/client.js` 和 `lib/muse_core.wasm`。
 
 ```bash
-npm install   # 仅开发构建需要：esbuild、Tailwind v4、@ui-sdk 精确 beta 版本
-npm run build # src/client.tsx + vendor/liquid-glass -> lib/client.js（已提交的构建产物）
+npm ci
+npm run build                     # 仅构建侧栏
+rustup target add wasm32-unknown-unknown
+npm run build:core                # 仅构建 Rust 核心
+npm run build:all                 # 同时构建两者
 ```
 
-客户端结构：`src/client.tsx` 是唯一可编辑的面板源码（开关、花费卡、审批/提问卡、沙箱条、模式选择器、输入区）；`vendor/liquid-glass/` 是**原样拷贝、禁止手改**的上游组件（升级时整体重拷贝并重建，见该目录 README）。`lib/client.js` 是 esbuild 产物：`react` / `react-dom` / `react/jsx-runtime` 保持 external，由 DSH 模块表提供；Tailwind 只生成 utilities 层（无 preflight）并内嵌进 bundle。
+更新客户端后刷新 Harness。更新 Wasm 或 Node 代码后需要重新加载插件。
 
 ## 自检
 
-`npm test` 一键跑下面全部（都不需要联网、不会启动 Muse）：
-
-| 脚本 | 覆盖 | 断言数 |
-| --- | --- | --- |
-| `test/verify-client.mjs` | 用 stub 的 `window.__ModuleLoader__` 与假 Client ctx 加载构建后的 `lib/client.js`：注册 id、输入框开关、右侧栏 tab 注册与 tab 类型 `{ id: 'muse-code', kind: 'muse-code' }`、开关点击确实发出带 `content-type: application/json` + `x-muse-code: 1` 的 POST、Liquid Glass 标记、面板花费面、Host 接入 `SpendGuard`／账本／`/budget`／`/model`／`/effort`／`/auth`／`Config` | 26 |
-| `test/panel-render.test.mjs` | 用 mini hook runtime 真实渲染构建 bundle 里的 `Panel`／`Toggle`／`ApprovalCard`／`QuestionCard`／`BudgetBar`／`SandboxNotice` 与其 Liquid Glass 控件：注册、沙箱三段状态、锁定花费卡（预设档位与滑杆调上限、滑动重置在场、配置固定的提示）、审批备注只在 `acceptsFeedback` 时提交、多问题一次性 `/answer`、各类 item 渲染与 `reminderChild` 过滤、开关徽标数含提问、审批模式/模型/自定义模型/推理档位/API 密钥区、面板可折叠收起（花费卡与各设置区默认收起、展开/再收起、锁定不可折叠） | 见测试输出 |
-| `test/budget.test.mjs` + `test/enforcement.test.mjs` + `test/msp-launch.test.mjs` | `SpendGuard` 计价与预留、配置上限压过账本且抬高即解锁（`forceCapUsd`/`capSource`/`nearRatio`/`models`）、锁定／解锁、超限后拒绝发起调用、活会话换模型（`session/setModel` 与重启回退）、推理档位应用、换工作区重启与拒绝条件、空闲打断、Windows/macOS/Linux 启动解析 | node:test |
-
 ```bash
 npm test
-# 或逐个跑（DSH 自带 Node 或本机 node 22+ 均可）：
-node test/verify-client.mjs
-node test/panel-render.test.mjs
-node --test test/budget.test.mjs test/enforcement.test.mjs test/msp-launch.test.mjs
+npm run test:core
+cargo fmt --manifest-path core/Cargo.toml -- --check
+cargo clippy --manifest-path core/Cargo.toml --locked --all-targets -- -D warnings
 ```
+
+`npm test` 直接测随包分发的 Wasm 和客户端，使用本地模拟 Muse。修改 Rust 源码后先执行 `npm run build:core`。Rust 单测运行在本机架构上。
+
+| 测试 | 覆盖内容 |
+| --- | --- |
+| `test/core.test.mjs` | Wasm 导入、内存扩容、Unicode 与实例隔离 |
+| `test/budget.test.mjs`、`test/enforcement.test.mjs` | 计价、跨重启去重、配置、账本故障、超限停机和会话切换 |
+| `test/session.test.mjs`、`test/msp-launch.test.mjs` | 消息增量、回合结束、待办回补和多平台启动参数 |
+| `test/panel-render.test.mjs`、`test/verify-client.mjs` | 插件注册、请求、输入法、重复提交、代码显示、设置、审批、锁定与解锁 |
 
 另外还有一个**需要 DSH 正在运行**的端到端脚本（走面板自己的 GET `/state`、SSE `/events`、POST `/prompt` 三条通道，
 发出一个真实回合并核对流式增量与最终文本）：`test/panel-transport.mjs`。它会真实调用 Muse（产生费用），只应在验收时手动跑。
