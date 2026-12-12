@@ -35,9 +35,9 @@ const CSS_OUT = join(SRC, 'glass-utilities.css')
 const OUT = join(ROOT, 'lib', 'client.js')
 
 // 1. Tailwind utilities -------------------------------------------------------
-const tailwindBin = join(ROOT, 'node_modules', '.bin', 'tailwindcss')
+const tailwindBin = join(ROOT, 'node_modules', '@tailwindcss', 'cli', 'dist', 'index.mjs')
 try {
-	execFileSync(tailwindBin, ['-i', CSS_ENTRY, '-o', CSS_OUT], { stdio: 'inherit' })
+	execFileSync(process.execPath, [tailwindBin, '-i', CSS_ENTRY, '-o', CSS_OUT], { stdio: 'inherit' })
 } catch (error) {
 	console.error('build-client: tailwindcss failed. Run `npm install` first (devDependencies), then retry.')
 	throw error

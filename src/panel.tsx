@@ -14,7 +14,7 @@ function errorText(error: unknown) {
 	return error instanceof Error ? error.message : String(error)
 }
 
-function Composer({ snapshot, sessionId, onOpen, onSent, input, draft, setDraft }: any) {
+function Composer({ snapshot, sessionId, onOpen, onSent, input, draft, setDraft, desktop }: any) {
 	const [error, setError] = useState('')
 	const [sending, setSending] = useState(false)
 	const [stopping, setStopping] = useState(false)
@@ -26,6 +26,11 @@ function Composer({ snapshot, sessionId, onOpen, onSent, input, draft, setDraft 
 	const mode = APPROVAL_MODES.find(option => option.value === snapshot.session?.approvalMode)
 	const workspace = snapshot.session?.workspaceRoot ?? snapshot.workspacePref ?? ''
 	const folder = workspace.split(/[\\/]/).filter(Boolean).pop() ?? '跟随 DSH'
+
+	const modeButton = mode && <button type="button" className="mc-btn mc-mode-button" data-shortcut="mode"
+		onClick={() => onOpen('mode')} title={mode.label}>
+		<Icon name="mode" size={15}/>{mode.short}
+	</button>
 
 	async function send() {
 		if (busy.current || disabled || !draft.trim()) return
@@ -48,14 +53,12 @@ function Composer({ snapshot, sessionId, onOpen, onSent, input, draft, setDraft 
 
 	return <div className="mc-compose">
 		{error || snapshot.lastError ? <div className="mc-error" role="alert">{error || String(snapshot.lastError)}</div> : null}
-		<div className="mc-context">
+		{!desktop && <div className="mc-context">
 			<button type="button" className="mc-btn" data-shortcut="workspace" title={workspace || '跟随 DSH'} aria-label={'切换工作区，当前为 ' + folder} onClick={() => onOpen('workspace')}>
 				<Icon name="folder" size={15} /><span>{folder}</span>
 			</button>
-			{mode && <button type="button" className="mc-btn" data-shortcut="mode" onClick={() => onOpen('mode')} title={mode.label}>
-				<Icon name="mode" size={15}/>{mode.short}
-			</button>}
-		</div>
+			{modeButton}
+		</div>}
 		<div className="mc-editor">
 			<textarea ref={input} rows={2} value={draft} aria-label="给 Muse 的任务" disabled={disabled}
 				placeholder={locked ? '已触发花费上限，请先解锁。' : running ? '补充这一轮的要求…' : '描述任务，或粘贴代码…'}
@@ -70,6 +73,7 @@ function Composer({ snapshot, sessionId, onOpen, onSent, input, draft, setDraft 
 				<button type="button" className="mc-btn mc-model" data-shortcut="model" title={model} aria-label={'切换模型，当前为 ' + model} onClick={() => onOpen('model')}>
 					<Icon name="model" /><span>{model}</span><Icon name="down" size={13} />
 				</button>
+				{desktop && modeButton}
 				<div className="mc-actions">
 					{running && <button type="button" className="mc-btn mc-stop" disabled={stopping} onClick={async () => {
 						setStopping(true)
@@ -117,6 +121,7 @@ function StartSession({ sessionId, snapshot }: any) {
 }
 
 export function Panel(props: any) {
+	const desktop = props.desktop
 	const snapshot = useSnapshot()
 	const [draft, setDraft] = useState('')
 	const [settings, setSettings] = useState('')
@@ -185,18 +190,18 @@ export function Panel(props: any) {
 				<strong>会话设置</strong>
 				<button className="mc-btn mc-settings-btn" type="button" onClick={() => setSettings('')}>完成</button>
 			</div>
-			<SettingsStrip sessionId={props.sessionId} initial={settings} />
+			<SettingsStrip sessionId={props.sessionId} initial={settings} desktop={desktop} />
 		</div>}
 		<div className="mc-chat" ref={chat} hidden={!!settings}>
 			<div className="mc-head">
-				<Mark /><strong>Muse Code</strong>
+				{desktop ? <strong className="desktop-title">项目会话</strong> : <><Mark /><strong>Muse Code</strong></>}
 				<span role="status" className="mc-status" data-status={locked || snapshot.disconnected ? 'error' : snapshot.status}>{status}</span>
 				{pending > 0 && <span className="dsw-mc-badge">{pending}</span>}
 				<button type="button" className="mc-btn mc-settings-btn" data-shortcut="all" aria-label="会话设置" title="会话设置" onClick={() => open('all')}>
 					<Icon name="settings" size={18} /><span>设置</span>
 				</button>
 			</div>
-			<BudgetBar budget={snapshot.budget} />
+			{!desktop && <BudgetBar budget={snapshot.budget} />}
 			{snapshot.enabled ? <>
 				<SandboxNotice />
 				{pending > 0 && <div className="mc-attention">
@@ -213,8 +218,8 @@ export function Panel(props: any) {
 					</div>
 					{away && <button type="button" className="mc-btn mc-jump" onClick={latest}><Icon name="jump" size={14}/>回到最新</button>}
 				</div>
-				<Composer {...{ snapshot, draft, setDraft, input }} sessionId={props.sessionId} onOpen={open} onSent={latest} />
-			</> : !locked && <StartSession sessionId={props.sessionId} snapshot={snapshot} />}
+				<Composer {...{ snapshot, draft, setDraft, input, desktop }} sessionId={props.sessionId} onOpen={open} onSent={latest} />
+			</> : desktop ? desktop.startPage : !locked && <StartSession sessionId={props.sessionId} snapshot={snapshot} />}
 		</div>
 	</div>
 }

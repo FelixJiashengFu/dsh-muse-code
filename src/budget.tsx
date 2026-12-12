@@ -27,9 +27,9 @@ function capSourceLabel(source: any) {
  * @param {object} props - `budget` snapshot (or null before the first push).
  * @returns {object|null} React element, or null while the guard is unknown.
  */
-export function BudgetBar({ budget }: any) {
-	const [expanded, setExpanded] = useState(false)
-	const [cardOpen, setCardOpen] = useState(false)
+export function BudgetBar({ budget, desktop = false }: any) {
+	const [expanded, setExpanded] = useState(desktop)
+	const [cardOpen, setCardOpen] = useState(desktop)
 	const [draft, setDraft] = useState('')
 	const [busy, setBusy] = useState('')
 	const [error, setError] = useState('')
@@ -196,7 +196,9 @@ export function BudgetBar({ budget }: any) {
 							</button>
 						</div>
 					)}
-					<div className="mc-hint">达到上限时会停止此插件的 Muse 会话。终端里单独启动的 Muse 不受影响。</div>
+					<div className="mc-hint">{desktop
+						? '花费在此桌面应用内累计。达到上限时会停止当前会话，不影响单独启动的其他 Muse 进程。'
+						: '达到上限时会停止此插件的 Muse 会话。终端里单独启动的 Muse 不受影响。'}</div>
 				</div>
 			) : null}
 			{error === '' ? null : <div className="mc-error" role="alert">{error}</div>}

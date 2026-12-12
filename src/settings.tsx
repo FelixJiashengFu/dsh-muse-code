@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { BASE, post, store, usd, useSnapshot } from './store'
+import { BASE, get, post, store, usd, useSnapshot } from './store'
 import { Icon } from './icons'
 
 /** Reasoning-effort tiers (POST /effort); the wire vocabulary is closed. */
@@ -36,7 +36,7 @@ function FoldSection({ id, title, summary, open, onToggle, children }: any) {
 	</section>
 }
 
-export function SettingsStrip({ sessionId, initial }: any) {
+export function SettingsStrip({ sessionId, initial, desktop }: any) {
 	const snapshot = useSnapshot()
 	const [error, setError] = useState('')
 	const [customDraft, setCustomDraft] = useState('')
@@ -68,8 +68,7 @@ export function SettingsStrip({ sessionId, initial }: any) {
 	// once per mount; save/clear refresh it from their own replies.
 	useEffect(() => {
 		let alive = true
-		fetch(BASE + '/auth', { credentials: 'same-origin', cache: 'no-store' })
-			.then((response: any) => response.json())
+		get(BASE + '/auth')
 			.then((payload: any) => {
 				if (alive && payload?.ok === true) {
 					setAuth({ envKeyPresent: payload.status?.envKeyPresent === true, stored: payload.status?.stored === true })
@@ -188,11 +187,22 @@ export function SettingsStrip({ sessionId, initial }: any) {
 				<FoldSection
 					id="mc-fold-workspace"
 					title="工作区"
-					summary={pinnedWorkspace === null ? '跟随 DSH' : workspace}
+					summary={desktop ? desktop.workspace || '尚未选择' : pinnedWorkspace === null ? '跟随 DSH' : workspace}
 					open={section === 'workspace'}
 					onToggle={() => toggle('workspace')}
 				>
-					<form className="mc-fold-body" onSubmit={(event: any) => {
+					{desktop ? <>
+						{desktop.workspace && <div className="mc-mode-hint">{desktop.workspace}</div>}
+						<div className="mc-opt-row">
+							<button type="button" className="mc-btn" data-desktop="settings-folder"
+								disabled={!desktop.canChoose} onClick={desktop.chooseFolder}>
+								<Icon name="folder" />{desktop.workspace ? '切换项目' : '选择项目文件夹'}
+							</button>
+						</div>
+						<div className="mc-mode-hint">{workspaceBlocked
+							? '请等当前回合结束，并处理完待审批或待回答的事项。'
+							: '只选择你信任的本地目录。切换项目会清空当前会话，花费记录会保留。'}</div>
+					</> : <form className="mc-fold-body" onSubmit={(event: any) => {
 						event.preventDefault()
 						const path = workspaceDraft.trim()
 						if (path !== '' && path !== pinnedWorkspace) void changeWorkspace(path)
@@ -221,7 +231,7 @@ export function SettingsStrip({ sessionId, initial }: any) {
 							? '请等当前回合结束，并处理完待审批或待回答的事项。'
 							: '更换目录会新建 Muse 会话，面板历史会清空，花费记录会保留。'}</div>
 						{workspaceError === '' ? null : <div className="mc-error" role="alert">{workspaceError}</div>}
-					</form>
+					</form>}
 				</FoldSection>
 				<FoldSection id="mc-fold-model" title="模型" summary={currentModel} open={section === 'model'} onToggle={() => toggle('model')}>
 					<div className="mc-mode-hint">{running ? '当前回合结束后可以切换模型。' : '每次调用的最高预留金额'}</div>

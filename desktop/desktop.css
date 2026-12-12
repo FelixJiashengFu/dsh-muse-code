@@ -1,0 +1,162 @@
+:root {
+	color-scheme: light dark;
+	--dsw-alias-label-primary: light-dark(#182337, #e9ecf4);
+	--desk-bg: light-dark(#fff, #181b20);
+	--rail: light-dark(#f5f7fb, #12151a);
+	--secondary: light-dark(#5c6980, #acb6c8);
+	--link: light-dark(#2458c8, #90b9ff);
+	--faint: light-dark(#e2e7f0, #30363f);
+	--over: light-dark(#e9eef6, #272e39);
+	--failure: light-dark(#b1263d, #ff9ca8);
+	--good: light-dark(#108761, #51c89e);
+	--warning: light-dark(#955706, #f4c06a);
+	font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+	color: var(--dsw-alias-label-primary);
+	background: var(--desk-bg);
+}
+* { box-sizing: border-box; }
+body, h1, h2, p { margin: 0; }
+body, #root { height: 100vh; overflow: hidden; }
+button { font: inherit; background: none; color: inherit; padding: 0; border: 0; cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+button:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+button, .desk-row, .desk-brand, .mc-head, .mc-section-title { user-select: none; }
+svg { flex: none; display: block; }
+.desktop-shell {
+	display: grid; grid-template-columns: clamp(224px, 23vw, 278px) minmax(0, 1fr);
+	height: 100%; min-height: 0;
+}
+.desktop-shell main { display: flex; flex-direction: column; min-height: 0; }
+.desktop-shell main > .mc-root { flex: 1; min-height: 0; font-size: 14px; }
+.desk-row, .desk-brand, .desk-rail-button, .desk-cli, .desk-folder-name, .desk-login, .desk-dialog-head, .desk-confirm, .desk-alert {
+	display: flex; align-items: center; gap: 9px;
+}
+
+/* Project rail and local spending */
+.desk-rail {
+	display: flex; flex-direction: column; min-width: 0; overflow-y: auto; background: var(--rail);
+	border-right: 1px solid var(--faint); padding: 0 18px; scrollbar-width: thin;
+}
+.desk-brand { height: 68px; flex: none; gap: 10px; padding-inline: 3px; }
+.desk-brand .mc-mark { width: 32px; height: 32px; border-radius: 10px; }
+.desk-brand h1 { font-size: 18px; letter-spacing: -.045em; font-weight: 670; }
+.desk-brand small { font-size: 11px; color: var(--secondary); margin-left: auto; }
+.desk-project { margin: 26px 0; }
+.desk-project h2 { margin: 0 6px 12px; color: var(--secondary); font-size: 12px; font-weight: 550; }
+.desk-project-name { padding: 0 6px; font-size: 15px; }
+.desk-project-name svg { color: var(--link); }
+.desk-project-name strong, .desk-cli small, .desk-folder-name span {
+	font-weight: 600; white-space: nowrap; text-overflow: ellipsis; min-width: 0; overflow: hidden;
+}
+.desk-path, .desk-note { font-size: 12px; line-height: 1.55; color: var(--secondary); margin: 8px 6px 0; overflow-wrap: anywhere; }
+.desk-path { max-height: 96px; overflow: auto; scrollbar-width: thin; }
+.desk-rail-button { color: var(--secondary); padding: 9px 8px; width: 100%; border-radius: 8px; font-size: 13px; }
+.desk-rail-button:first-of-type { margin-top: 14px; }
+.desk-rail-button:disabled { opacity: .55; }
+.desk-rail-button:enabled:hover, .desk-usage:hover, .desk-cli button:hover { color: inherit; background: var(--over); }
+.desk-rail-button[data-desktop="stop"]:enabled:hover { color: var(--failure); }
+.desk-bottom { margin-top: auto; }
+.desk-usage {
+	--meter: var(--link); width: calc(100% + 8px); margin: 0 -4px 16px; padding: 12px 10px;
+	border-radius: 10px; text-align: left; font-size: 13px; font-variant-numeric: tabular-nums;
+}
+.desk-usage[data-tone="locked"] { --meter: var(--failure); }
+.desk-usage[data-tone="near"] { --meter: var(--warning); }
+.desk-usage .desk-row { font-weight: 550; }
+.desk-link { font-size: 12px; color: var(--link); margin-left: auto; }
+.desk-amount, .desk-available { display: block; color: var(--secondary); }
+.desk-amount { margin-top: 10px; }
+.desk-amount strong { font-size: 20px; color: var(--dsw-alias-label-primary); font-weight: 620; letter-spacing: -.03em; }
+.desk-track { display: block; height: 5px; margin: 6px 0 8px; background: var(--faint); border-radius: 6px; overflow: hidden; }
+.desk-track span { display: block; height: 100%; background: var(--meter); }
+.desk-available { font-size: 12px; }
+.desk-usage:not([data-tone="ok"]) .desk-available { color: var(--meter); }
+.desk-cli { border-top: 1px solid var(--faint); padding: 14px 0 14px 6px; font-size: 13px; }
+.desk-cli i { width: 7px; height: 7px; border-radius: 50%; background: var(--warning); }
+.desk-cli i[data-ready="true"] { background: var(--good); }
+.desk-cli small { font-size: 12px; font-weight: 400; color: var(--secondary); }
+.desk-cli button, .desk-alert button { padding: 8px; border-radius: 8px; color: var(--secondary); margin-left: auto; }
+
+/* The header spans the window, while messages share the editor's column. */
+.desktop-shell main .mc-root { --pad: max(26px, (100cqi - 840px) / 2); }
+.desktop-shell main .mc-head { height: 66px; padding: 0 28px; gap: 14px; border-bottom: 1px solid var(--faint); }
+.desktop-shell main .mc-head strong { font-size: 16px; letter-spacing: 0; }
+.desktop-shell main .mc-status { font-size: 12px; }
+.desktop-shell main .mc-settings-btn { font-size: 13px; }
+.desktop-shell main .mc-mode { padding-block: 12px 40px; }
+.desktop-shell main .mc-fold-head { min-height: 56px; padding-inline: 18px; }
+.desktop-shell main .mc-fold-title { font-size: 14px; }
+.desktop-shell main .mc-fold > .mc-fold-body { padding: 0 18px 18px; }
+.desktop-shell main .mc-scroll { padding-block: 32px; gap: 28px; }
+.desktop-shell main .mc-item { font-size: 15px; line-height: 1.75; }
+.desktop-shell main .mc-user { max-width: 82%; }
+.desktop-shell main .mc-who .mc-mark { width: 23px; height: 23px; }
+.desktop-shell main .mc-who { font-size: 14px; }
+.desktop-shell main .mc-compose { padding-block: 8px 18px; }
+.desktop-shell main .mc-editor { padding: 16px 14px 12px; border-radius: 18px; box-shadow: 0 4px 16px #00356e0a; }
+.desktop-shell main .mc-editor:focus-within { box-shadow: 0 0 0 3px var(--wash); }
+.desktop-shell main .mc-editor textarea { font-size: 15px; min-height: 66px; }
+.desktop-shell main .mc-toolbar { gap: 6px; }
+.desktop-shell main .mc-toolbar .mc-btn { font-size: 13px; min-height: 35px; }
+.desktop-shell main .mc-mode-button { flex: none; color: var(--muted); }
+.desktop-shell main .mc-send { padding-inline: 14px; }
+.desktop-shell main .mc-foot { margin-top: 10px; font-size: 12px; }
+.desktop-shell main .mc-empty { width: min(100%, 650px); }
+.desktop-shell main .mc-wave { max-width: 384px; margin-bottom: 12px; }
+.desktop-shell main .mc-empty h2, .mc-root .desk-welcome h2 { font-size: clamp(23px, 2.3vw, 29px); font-weight: 620; }
+.desktop-shell main .mc-empty p { font-size: 14px; margin-top: 7px; }
+.desktop-shell main .mc-suggestions { grid-template-columns: repeat(3,minmax(0,1fr)); max-width: 600px; margin-top: 26px; gap: 12px; }
+.desktop-shell main .mc-suggestions button { min-height: 48px; gap: 8px; font-size: 13px; padding-inline: 12px; }
+@container history (max-width: 550px) {
+	.desktop-shell main .mc-suggestions { gap: 6px; }
+	.desktop-shell main .mc-suggestions button { padding-inline: 6px; }
+	.desktop-shell main .mc-suggestions svg:last-child { display: none; }
+}
+@container history (max-height: 345px) {
+	.desktop-shell main .mc-empty .mc-wave { display: block; max-width: 238px; margin-bottom: 0; }
+	.desktop-shell main .mc-suggestions { margin: 14px auto 0; }
+}
+@container history (max-height: 255px) {
+	.desktop-shell main .mc-empty .mc-wave { display: none; }
+	.desktop-shell main .mc-empty h2 { display: block; font-size: 21px; }
+}
+
+/* Trust, setup and recovery */
+.desk-welcome { display: flex; flex-direction: column; align-items: center; margin: auto; padding: 32px; text-align: center; max-width: 510px; }
+.mc-root .desk-welcome p { color: var(--secondary); font-size: 14px; line-height: 1.85; max-width: 384px; margin-top: 12px; }
+.mc-root .desk-welcome .mc-error { color: var(--failure); }
+.desk-welcome > .mc-btn, .desk-welcome > .desk-row { margin-top: 26px; }
+.desk-welcome .mc-primary, .desk-welcome .desk-secondary { min-height: 42px; padding: 10px 20px; border-radius: 10px; gap: 9px; }
+.desk-welcome .desk-secondary { border-color: var(--edge); }
+.desk-welcome [data-desktop="start"] svg { transform: rotate(180deg); }
+.desk-folder-name { margin-top: 12px; color: var(--link); max-width: 360px; }
+.desk-login { width: min(100%, 340px); border-radius: 10px; padding: 7px 8px 7px 15px; background: var(--rail); margin-top: 18px; }
+.desk-login code { font: 14px var(--mono); user-select: all; }
+.desk-login .mc-btn { color: var(--link); margin-left: auto; font-size: 12px; }
+.desk-alert { margin: 10px 18px 0; padding: 6px 10px 6px 16px; border-radius: 8px; color: var(--failure); background: color-mix(in srgb,var(--failure) 7%,transparent); }
+.desk-alert span { max-height: 96px; overflow: auto; overflow-wrap: anywhere; }
+.desk-dialog { border: 1px solid var(--faint); border-radius: 18px; padding: 0; background: var(--desk-bg); width: min(540px, 90vw); box-shadow: 0 16px 64px #06103336; }
+.desk-dialog::backdrop { background: #0e172e50; }
+.desk-dialog .mc-root { padding: 20px 24px 24px; height: auto; overflow-y: auto; max-height: 88vh; font-size: 14px; }
+.desk-dialog-head { justify-content: space-between; margin-bottom: 18px; }
+.desk-dialog-head .mc-btn { margin-right: -8px; }
+.desk-dialog .mc-root p { margin-top: 12px; line-height: 1.75; }
+.desk-dialog .mc-root .desk-destination { font: 13px/1.55 var(--mono); border-radius: 8px; background: var(--rail); padding: 12px; max-height: 120px; overflow: auto; }
+.desk-dialog .mc-budget { margin: 0; border-bottom: none; font-size: 13px; padding-bottom: 0; }
+.desk-dialog .mc-budget .mc-fold-body { gap: 16px; padding-bottom: 0; }
+.desk-dialog .mc-budget-actions { justify-content: space-between; }
+.desk-confirm { justify-content: flex-end; margin-top: 24px; }
+.desk-confirm .mc-btn { min-width: 80px; }
+@media (max-height: 640px) {
+	.desktop-shell main .mc-head { height: 54px; }
+	.desktop-shell main .mc-scroll { padding-block: 16px; gap: 16px; }
+	.desktop-shell main .mc-compose { padding-bottom: 10px; }
+	.desktop-shell main .mc-editor { padding-block: 12px 8px; }
+	.desktop-shell main .mc-editor textarea { min-height: 48px; }
+	.desk-brand { height: 56px; }
+	.desk-project { margin: 8px 0; }
+	.desk-usage { margin-bottom: 6px; }
+	.desk-path { max-height: 54px; }
+	.desk-welcome { padding-block: 16px; }
+	.desktop-shell main .desk-welcome .mc-wave { max-width: 250px; }
+}

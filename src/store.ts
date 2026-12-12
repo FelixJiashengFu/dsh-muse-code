@@ -1,6 +1,31 @@
 import { useEffect, useState } from 'react'
 
 export const BASE = '/plugins/dsh-muse-code'
+
+/** Desktop injects its preload bridge before React mounts. The DSH entry
+ * never installs a bridge and keeps its original HTTP and SSE transport. */
+export interface DesktopTransport {
+	request(path: string, body?: object): Promise<any>
+	subscribe(listener: (event: any) => void): () => void
+}
+
+let desktop: DesktopTransport | undefined
+
+export function connectDesktop(bridge: DesktopTransport) {
+	desktop = bridge
+	const unsubscribe = bridge.subscribe(event => store.apply(event))
+	return () => {
+		unsubscribe()
+		desktop = undefined
+	}
+}
+
+export async function get(path: string) {
+	if (desktop) return desktop.request(path)
+	const response = await fetch(path, { credentials: 'same-origin', cache: 'no-store' })
+	return response.json()
+}
+
 /**
  * Fold a streamed delta into an item, exactly like the host does.
  * @param {object} item - the item to mutate.
@@ -81,7 +106,7 @@ export const store: any = {
 
 	/** Open the SSE stream once. */
 	connect(this: any) {
-		if (this.source !== undefined) return
+		if (desktop || this.source !== undefined) return
 		const source = new EventSource(BASE + '/events')
 		this.source = source
 		source.onerror = () => this.patch({ disconnected: true })
@@ -190,7 +215,7 @@ export const store: any = {
 /**
  * POST a JSON body to one plugin route.
  *
- * Every mutating request carries the same two markers the host checks
+ * Every HTTP mutation carries the same two markers the host checks
  * before it will act: `content-type: application/json` and the
  * `x-muse-code: 1` header (a plain HTML form or a cross-site fetch
  * cannot produce both). There is no other fetch path in this module.
@@ -200,6 +225,11 @@ export const store: any = {
  * @returns {Promise<object>} decoded reply.
  */
 export async function post(path: string, body?: any) {
+	if (desktop) {
+		const reply = await desktop.request(path, body ?? {})
+		if (reply?.ok !== true) throw new Error(String(reply?.error ?? '本机请求失败'))
+		return reply
+	}
 	const response = await fetch(path, {
 		method: 'POST',
 		credentials: 'same-origin',
