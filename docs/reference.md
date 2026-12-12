@@ -1,8 +1,29 @@
 # Muse Code 技术参考
 
-[返回 README](../README.md) · [插件配置](../cordis.patch.yml)
+[使用说明书](user-guide.md) · [返回 README](../README.md) · [插件配置](../cordis.patch.yml)
 
 ## 架构
+
+桌面版和插件版共用 `lib/index.js` 中的 `mountHost`、MuseController、SpendGuard 和 Rust/Wasm 核心。两者分别启动自己的 CLI 子进程，各自保存工作区、偏好与账本。下文中所有 DSH 路由、聊天工具、`cordis.patch.yml` 和 `~/.dsh/` 路径均只适用于插件版。
+
+### 独立桌面版
+
+```text
+desktop/renderer.tsx     React 界面与共享 Panel
+      ↕ 受限的 preload 接口
+desktop/main.mjs         系统目录选择器、窗口和 IPC
+      ↕ 内存请求与事件
+desktop/host.mjs         宿主适配器、CLI 定位与子进程生命周期
+      ↕
+lib/index.js             共享控制器、Rust/Wasm 与本机 muse serve
+```
+
+- 渲染器启用上下文隔离和沙箱，加载打包资源。主进程校验发送窗口和请求来源，`/workspace` 只接受系统选择器刚返回的目录。桌面适配器在进程内调用共享处理函数，不启动本地 HTTP 服务器。
+- 每次启动应用只恢复偏好，不自动启动模型会话。关闭应用时先请求退出会话，再清理仍在运行的子进程。
+- 桌面版使用 Electron `app.getPath('userData')` 下的 `state/` 目录，分别写入 `muse-code.json` 和 `muse-code-spend.json`。CLI 登录由 Muse 管理。两个版本的预算独立，但使用同一账号时费用可能出现在同一份服务端账单上。
+- 桌面端按本机安装路径查找 CLI，支持显式指定可执行文件的绝对路径 `MUSE_BIN`。替换 CLI 后可重新检测。运行时只启动已解析到的本地文件。
+
+### Harness 插件版
 
 ```
 DSH 浏览器 (src/client.tsx ──构建──> lib/client.js，Liquid Glass 组件见 vendor/liquid-glass)
@@ -218,7 +239,7 @@ SSE 事件（`data: {"type": ...}`）：
    可以用 `muse resume` 在 DSH 之外找回。实测 `session/resume` 存在但被 `experimentalApi` 能力锁住、回放语义未验证，
    插件有意只用稳定面，不赌实验 API。
 2. **一个 Muse 会话被所有 DSH 会话共享**。默认跟随打开方。在「工作区」保存手动路径后，其他聊天打开 Muse 时也使用该路径。工作区更换只允许在空闲且没有待办时进行。更换目录会开始新会话，原会话的面板历史会清空，花费账本继续累计。
-3. **Windows 上 serve 沙箱不可用**：Muse 的 shell 工具会失败，除非用户开启无沙箱模式（等于放弃逐条审批）。
+3. **部分 Windows 环境下 serve 沙箱不可用**：Muse 的 shell 工具会失败，除非用户开启无沙箱模式（等于放弃逐条审批）。
 4. **无沙箱模式没有审批**：`--disable-sandbox` 下 Muse 不会发出 `approval/requested`，命令直接执行。该模式由用户在面板开启。
 5. **审批/回答只能由用户操作**：面板是唯一入口；聊天工具只能读取 `muse_status` 里的待办列表。
 6. **transcript 只是本进程的内存投影**：SSE 重连或刷新页面会收到当前快照，但不会重放更早的历史；
@@ -256,6 +277,19 @@ npm run build:all                 # 同时构建两者
 
 更新客户端后刷新 Harness。更新 Wasm 或 Node 代码后需要重新加载插件。
 
+### 构建桌面应用
+
+从仓库根目录执行。构建任务使用 Node.js 24，在目标操作系统上打包。首次打包需下载 Electron。已提交的 Wasm 可直接使用，修改 Rust 后先运行 `npm run build:core`。
+
+```bash
+npm ci --ignore-scripts
+npm ci --prefix desktop --ignore-scripts
+npm run build:desktop
+npm run package:desktop
+```
+
+最后一步会在临时配置中启动打包后的应用，验证渲染界面、IPC、宿主与花费核心，再将安装包写入 `dist/`。此检查不会启动真实模型任务。[跨平台构建流程](../.github/workflows/desktop.yml) 分别在两种 Mac 架构、Windows x64 和 Linux x64 上运行。macOS 使用 ad-hoc 签名。
+
 ## 自检
 
 ```bash
@@ -269,6 +303,7 @@ cargo clippy --manifest-path core/Cargo.toml --locked --all-targets -- -D warnin
 
 | 测试 | 覆盖内容 |
 | --- | --- |
+| `test/desktop-host.test.mjs` | 桌面启动、工作区隔离、请求约束、CLI 重检、模拟 MSP 子进程、预算锁定和退出清理 |
 | `test/core.test.mjs` | Wasm 导入、内存扩容、Unicode 与实例隔离 |
 | `test/budget.test.mjs`、`test/enforcement.test.mjs` | 计价、跨重启去重、配置、账本故障、超限停机和会话切换 |
 | `test/session.test.mjs`、`test/msp-launch.test.mjs` | 消息增量、回合结束、待办回补和多平台启动参数 |
