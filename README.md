@@ -1,88 +1,98 @@
-<h1 align="center">
-  <img src="docs/images/cover.png" alt="Muse Code for DeepSeek Harness" width="100%">
-</h1>
+<p align="center">
+  <img src="icon.svg" width="76" alt="Muse Code">
+</p>
+
+<h1 align="center">Muse Code</h1>
 
 <p align="center">
-  <strong>在 DeepSeek Harness 的右侧边栏使用 Meta Muse Code。</strong><br>
-  从输入框打开 Muse，在侧栏发任务、处理审批、切工作区和查看花费。聊天工具和侧栏共用同一个 Muse 会话。<br>
-  Rust 核心随插件一起分发，安装使用无需 Rust 工具链。
+  <strong>在独立桌面应用或 DeepSeek Harness 侧栏中使用 Muse Code CLI</strong><br>
+  打开本地项目，发送任务，审阅命令，随时查看花费。
 </p>
 
 <p align="center">
-  <a href="#快速开始">快速开始</a> ·
-  <a href="#使用截图">使用截图</a> ·
-  <a href="#花费护栏">花费护栏</a> ·
-  <a href="#聊天工具">聊天工具</a> ·
-  <a href="docs/reference.md">技术参考</a>
+  <a href="#下载">下载 v0.4.0</a> ·
+  <a href="docs/user-guide.md">中文使用说明书</a> ·
+  <a href="https://github.com/FelixJiashengFu/dsh-muse-code/releases/download/v0.4.0/Muse-Code-v0.4.0-guide-zh.html">离线说明书</a> ·
+  <a href="docs/reference.md">技术参考</a> ·
+  <a href="https://github.com/FelixJiashengFu/dsh-muse-code/releases/latest">最新发布</a>
 </p>
 
-## 快速开始
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/desktop-dark.png">
+    <img src="docs/images/desktop-session.png" width="960" alt="独立桌面应用，左侧是当前项目和预算，右侧是包含 Rust 代码的会话">
+  </picture>
+</p>
 
-**准备** · 安装 DeepSeek Harness 和 Muse Code CLI **1.4.11 或以上**，并在本机登录 Muse。运行 `muse --version` 确认 CLI 可用。 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Muse Code](https://muse.meta.ai)
+独立桌面版自带 Electron 运行环境和 Rust/Wasm 核心，**无需安装 DeepSeek Harness、Node.js 或 Rust**。依然需要在本机安装并登录 [Muse Code CLI](https://muse.meta.ai/)。这是一个社区开发的客户端。
 
-1. 解压项目包，或从 GitHub 下载对应版本的源码。打开包含 `package.json`、`cordis.patch.yml` 和 `lib/` 的 **dsh-muse-code** 目录。
-2. 在 Harness 打开 **插件 → 添加插件**，粘贴该目录的绝对路径。安装完成后点 **立即启用**。保留 `lib/client.js` 和 `lib/muse_core.wasm` 两个构建产物。
-3. 回到聊天，点击输入框左侧的 **Muse**，在右侧 **Muse Code** 面板输入任务。回车发送，Shift + 回车换行。
+## 下载
 
-   <img src="docs/images/muse-toggle.png" alt="DeepSeek Harness 输入框下方的 Muse 开关" width="510">
+| 平台 | v0.4.0 安装包 | 如何打开 |
+| --- | --- | --- |
+| **macOS · Apple 芯片** | [下载 arm64 ZIP](https://github.com/FelixJiashengFu/dsh-muse-code/releases/download/v0.4.0/Muse-Code-v0.4.0-macOS-arm64.zip) | M 系列 Mac，解压后将 `Muse Code.app` 拖入「应用程序」 |
+| **macOS · Intel** | [下载 x64 ZIP](https://github.com/FelixJiashengFu/dsh-muse-code/releases/download/v0.4.0/Muse-Code-v0.4.0-macOS-x64.zip) | Intel Mac，解压后打开 `Muse Code.app` |
+| **Windows · x64** | [下载 ZIP](https://github.com/FelixJiashengFu/dsh-muse-code/releases/download/v0.4.0/Muse-Code-v0.4.0-Windows-x64.zip) | 完整解压，在文件夹内运行 `Muse Code.exe` |
+| **Linux · x64** | [下载 tar.gz](https://github.com/FelixJiashengFu/dsh-muse-code/releases/download/v0.4.0/Muse-Code-v0.4.0-Linux-x64.tar.gz) | 解压后在图形桌面进入应用目录，运行 `./muse-code` |
+| **DeepSeek Harness** | [下载插件 ZIP](https://github.com/FelixJiashengFu/dsh-muse-code/releases/download/v0.4.0/dsh-muse-code-v0.4.0.zip) | 解压后在 [Harness 中添加插件](#在-harness-中使用) |
 
-> [!TIP]
-> 右侧标签只控制面板显示。要结束 Muse 会话，点聊天输入框左侧的 **Muse** 开关。
+> [!IMPORTANT]
+> macOS 包使用 ad-hoc 签名，未经 Apple 开发者签名和公证。Windows 包未做发布者签名。请从[本项目发布页](https://github.com/FelixJiashengFu/dsh-muse-code/releases/tag/v0.4.0)下载，并核对 [SHA-256 校验值](https://github.com/FelixJiashengFu/dsh-muse-code/releases/download/v0.4.0/SHA256SUMS.txt)。系统可能会拦截首次启动。
 
-## 使用截图
+## 启动桌面版
 
-以下截图来自 DeepSeek Harness 中实际运行的插件。任务回复、模型目录和花费数字使用本地演示数据。
+1. 在终端运行 `muse --version`，确认 CLI 为 **1.4.11 或以上**。首次登录运行 `muse login`，按照浏览器提示完成确认。
+2. 打开应用，点 **选择项目文件夹**。左侧会显示完整路径。请只选择你信任的项目，Muse 可以读写文件并按审批设置执行命令。
+3. 在 **设置 → 模型** 选择想用的模型。点 **启动 Muse**，等状态变成 **空闲**，即可在底部输入任务。
 
-### 开始任务与阅读回复
+**试试 Ember 1.1**　选择 `muse-ember-1.1`，如果目录中没有，可以输入完整名称并点 **使用自定义**。模型访问取决于你的账号。[查看真实测试和示例提示词](docs/user-guide.md#第一次发送任务)
 
-| 新会话 | 实时对话 |
+| 选好项目，再启动会话 | 核对花费与安全预留 |
 | --- | --- |
-| <img src="docs/images/welcome.png" alt="从项目结构、改动审查和单元测试中选择起点" width="440"> | <img src="docs/images/muse-dark.png" alt="深色侧栏中的 Rust 回复、代码复制操作和输入区" width="440"> |
+| <img src="docs/images/desktop-project.png" alt="启动前确认项目目录" width="510"> | <img src="docs/images/desktop-budget.png" alt="桌面版的花费管理窗口" width="510"> |
 
-- **起草**　点击快捷任务会将提示词追加到输入框，确认后再按回车发送。Shift + 回车换行。中文输入法选词不会触发发送。
-- **补充**　运行时点击 **补充** 把新要求交给当前回合。**停止** 可打断当前回合。
-- **阅读**　滚动查看前文时，流式回复不会抢走阅读位置。点击 **回到最新** 返回底部。可以分别复制整条回复或单个代码块。[查看浅色会话截图](docs/images/muse-session.png)
+### 日常操作
 
-### 调整会话与花费
+- **起草任务**　新会话可从「了解项目结构」「审查当前改动」「补充单元测试」开始。快捷任务只填入草稿。按 Enter 发送，Shift + Enter 换行。
+- **跟进工作**　运行中点 **补充** 可插入新要求。点 **停止** 打断本轮。可以展开工具输出，复制整条回复或单段代码。
+- **处理待办**　检查审批卡里的命令和目标，选择允许或拒绝。收到多项提问时，逐项回答后一起提交。[审批模式说明](docs/user-guide.md#审批与提问)
+- **切换项目**　等当前回合结束并处理待办，再点 **切换项目**。新会话不会继续原来的对话，请先保存重要内容。
+- **切换模型**　点输入区的模型名，查看单次预留和可用选项。右上角 **设置** 还可调整推理档位和登录凭据。按 Esc 返回会话并保留草稿。
 
-| 会话设置 | 花费护栏 |
+## 在 Harness 中使用
+
+安装 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 后，解压上方的插件 ZIP。打开 **插件 → 添加插件**，填入包含 `package.json` 和 `cordis.patch.yml` 的目录绝对路径。安装后点 **立即启用**。
+
+<img src="docs/images/muse-toggle.png" alt="聊天输入框左侧的 Muse 开关" width="510">
+
+点击主聊天输入框左侧的 **Muse** 打开侧栏。关闭标签只收起面板，要结束会话请关闭 **Muse** 开关。默认跟随打开方的项目目录，也可以固定到另一工作区。[查看安装与工作区图解](docs/user-guide.md#插件版入门)
+
+| 聊天工具 | 用途 |
 | --- | --- |
-| 点输入区的模型名可以直接切换模型，右侧显示每次调用的预留金额。 | 点顶部花费栏，再点 **调整上限**。预设即时生效，手填金额后点 **保存上限**。 |
-| <img src="docs/images/session-settings.png" alt="模型列表和单次预留金额" width="440"> | <img src="docs/images/spending-controls.png" alt="花费详情、上限快捷选择、金额输入和滑动重置" width="440"> |
-
-右上角的 **设置** 汇集了工作区、模型、审批模式、推理档位和 Meta API 密钥。按 Esc 或点 **完成** 返回会话，草稿会保留。
-
-## 在面板里切换工作区
-
-- **跟随 DSH**是默认行为。Muse 使用打开它的 DSH 聊天的项目目录。
-- 要指定目录，点击输入框上方的目录名，输入本机已有目录的绝对路径，然后点 **使用此目录**。这个选择会保存。点 **恢复跟随 DSH** 即可改回。
-- 更换活会话的目录会新建一个 Muse 会话并清空侧栏历史，花费账本继续累计。当前回合结束且审批和提问处理完后才能切换。
-
-## 花费护栏
-
-| 你能控制的设置 | 插件的行为 |
-| --- | --- |
-| 默认上限 **$10** | 每轮发出前按模型价格计算下一次调用的最坏成本。剩余额度不足时会锁定并停止 Muse。 |
-| 预设 **$5 / $10 / $25 / $50 / $100**，或输入精确金额 | 达到可覆盖的额度后才能解锁。也可以滑动确认，清空本机记录并保留当前上限。 |
-| 在 `cordis.patch.yml` 设置 `capUsd` | 配置值在每次插件启动时生效。面板可以显示当前值及其来源。 |
-
-花费数字来自本地估算和 Muse 上报，仅涵盖此插件启动的 Muse 进程。 [模型目录、估算公式和账本格式](docs/reference.md#花费上限)
-
-## 聊天工具
-
-| 工具 | 用途 |
-| --- | --- |
-| `muse_open` | 打开或复用 Muse 会话，并显示侧栏 |
-| `muse_prompt` | 发起任务，或用 `steer: true` 向当前回合补充指令 |
-| `muse_read` | 读取最近的对话和工具输出 |
-| `muse_status` | 查看工作区、花费、沙箱状态和待办 |
+| `muse_open` | 打开或复用插件会话并显示侧栏 |
+| `muse_prompt` | 提交任务，或用 `steer: true` 补充当前回合的要求 |
+| `muse_read` | 读取最近对话和工具输出 |
+| `muse_status` | 查看模型、工作区、花费、沙箱和待办 |
 | `muse_interrupt` | 停止当前回合 |
 
-审批和提问在面板里处理。部分 Windows 环境的 Muse serve 沙箱可能不可用。 [沙箱限制与排查](docs/reference.md#沙箱排查)
+这些工具与侧栏共用同一个插件会话。审批和提问需要本人在面板处理。[可复制的主聊天指令](docs/user-guide.md#在主聊天里调用-muse)
 
-## 本地开发
+## 花费与会话
 
-只修改界面时，运行以下命令即可使用仓库中的 Rust 构建产物。
+**桌面版与插件版各有独立的会话和账本，默认上限各为 10 美元。** 两个上限分别计算。它们可能使用同一个 Muse 账号，终端中另行启动的 Muse 不受这两个上限约束。
+
+点桌面版左下角的 **管理**，或展开插件顶部的花费栏。可以选预设，也可手填金额后点 **保存上限**。若剩余额度不足以覆盖下一次调用的安全预留，会话会停止。重置只清空本地记录，已产生的费用仍以服务端账单为准。
+
+[为什么还有余额却被锁定](docs/user-guide.md#还有余额却被锁定) · [定价与账本格式](docs/reference.md#花费上限) · [常见问题](docs/user-guide.md#排查问题) · [沙箱排查](docs/reference.md#沙箱排查)
+
+## 验证与开发
+
+v0.4.0 已在 [四个平台的构建任务](https://github.com/FelixJiashengFu/dsh-muse-code/actions/runs/48936459821) 中完成自动测试、打包与启动检查。Apple Silicon Mac 另用 Muse CLI 1.4.28 和 `muse-ember-1.1` 完成了真实问答。首页截图在实际应用中使用演示数据拍摄。
+
+<details>
+<summary>从源码构建桌面版或插件</summary>
+
+使用 Node.js 24，在仓库根目录执行。仓库已包含编译好的 Rust 核心。
 
 ```bash
 npm ci
@@ -90,15 +100,23 @@ npm run build
 npm test
 ```
 
-修改 `core/src/` 后，用支持 Rust 2024 的稳定工具链重新构建。以下命令从仓库根目录执行。
+在目标系统上构建桌面版。安装包会写入 `dist/`。
+
+```bash
+npm ci --prefix desktop --ignore-scripts
+npm run build:desktop
+npm run package:desktop
+```
+
+修改 `core/src/` 后，请先用支持 Rust 2024 的稳定工具链重建 Wasm。
 
 ```bash
 rustup target add wasm32-unknown-unknown
-npm run build:all
+npm run build:core
 npm run test:core
 npm test
 ```
 
-客户端入口在 `src/client.tsx`，侧栏布局在 `src/panel.tsx` 和 `src/panel.css`。改动客户端后刷新 Harness，更新 Rust 或宿主代码后重载插件。
+</details>
 
-[架构和测试说明](docs/reference.md) · [Liquid Glass 组件来源](vendor/liquid-glass/README.md) · [MIT 许可证](LICENSE)
+[架构与开发说明](docs/reference.md) · [Liquid Glass 组件来源](vendor/liquid-glass/README.md) · [报告问题](https://github.com/FelixJiashengFu/dsh-muse-code/issues) · [MIT 许可证](LICENSE)
